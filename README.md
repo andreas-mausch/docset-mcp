@@ -186,7 +186,7 @@ path)`, so several schemes are handled:
 
 | Anchor form | Example | Written by |
 |---|---|---|
-| `id="…"` | `id="method.set_len"` | rustdoc, Sphinx/PHP, doxygen hashes |
+| `id="…"` | `id="method.set_len"`, javadoc `id="foo()"` | rustdoc, Sphinx/PHP, javadoc, doxygen hashes |
 | `name="…"` | `<a name="setGeometry">` | Qt/qdoc |
 | empty `<a name>` marker | `<a class="dashAnchor" name="//apple_ref/Builtin/mapfile">` | Dash/Zeal/Apple ref injection |
 | empty `<a id>` inside a heading | `<h2><a class="anchor" id="…"></a> Title</h2>` | doxygen sections/groups |
