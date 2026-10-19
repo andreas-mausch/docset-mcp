@@ -144,7 +144,7 @@ async fn search_ranks_exact_before_prefix_before_substring() {
         let names: Vec<&str> = hits.iter().map(|h| h["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["Widget", "Widget::get", "Widget::new", "Widget::set"],
+            ["Widget", "Widget (dash)", "Widget::get", "Widget::new", "Widget::set"],
             "unexpected ranking: {names:?}"
         );
     })
@@ -179,6 +179,30 @@ async fn classic_roundtrip_search_then_get_doc() {
             "page content missing: {text}"
         );
         assert!(!text.contains("NOISE"), "script content leaked into markdown");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_doc_strips_dash_path_wrappers() {
+    with_session_at(fixture::root().to_path_buf(), |peer| async move {
+        // Real Dash/Zeal docsets prefix indexed paths with
+        // "<dash_entry_menuDescription=…>"; the wrapper must be ignored.
+        let res = call(
+            &peer,
+            "get_doc",
+            json!({
+                "docset": "example",
+                "path": "<dash_entry_menuDescription=impl%20Widget%20-%20Widget::fancy>widget.html#fancy"
+            }),
+        )
+        .await;
+        assert!(!is_error(&res), "dash-wrapped path rejected: {}", result_text(&res));
+        assert!(
+            result_text(&res).contains("A widget is a small interactive component"),
+            "unexpected content: {}",
+            result_text(&res)
+        );
     })
     .await;
 }

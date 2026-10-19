@@ -146,6 +146,12 @@ fn build_classic(docset: &Path) {
             ("Widget::get", "Method", "widget.html#get"),
             ("Widget::new", "Method", "widget.html#new"),
             ("Widget::set", "Method", "widget.html#set"),
+            // Dash-style menu entry: metadata wrapper in front of the real path.
+            (
+                "Widget (dash)",
+                "Method",
+                "<dash_entry_menuDescription=impl%20Widget%20-%20Widget::fancy>widget.html#fancy",
+            ),
         ],
     );
 }

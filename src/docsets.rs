@@ -175,6 +175,9 @@ impl Docset {
     /// Fetch raw content for a docset-relative document path (fragment stripped).
     pub fn content(&self, path: &str) -> Result<Vec<u8>> {
         let rel = path.split('#').next().unwrap_or("").trim_start_matches('/');
+        // Dash stores menu metadata inline in indexed paths:
+        // "<dash_entry_menuDescription=…>real/path" or "<dash_target=…><dash_content=…>path".
+        let rel = strip_dash_wrappers(rel);
         if rel.is_empty() {
             bail!("empty document path");
         }
@@ -231,6 +234,19 @@ fn tarix_root_prefix(conn: &Connection) -> Result<String> {
         Some(pos) => Ok(sample[..pos + marker.len()].to_string()),
         None => bail!("unexpected tarindex path: {sample}"),
     }
+}
+
+/// Strip Dash's inline path metadata wrappers, e.g.
+/// `<dash_entry_menuDescription=impl Foo - Bar>real/path.html` -> `real/path.html`.
+fn strip_dash_wrappers(s: &str) -> &str {
+    let mut s = s;
+    while let Some(rest) = s.strip_prefix('<') {
+        match rest.find('>') {
+            Some(end) => s = &rest[end + 1..],
+            None => break, // unterminated wrapper: leave as-is
+        }
+    }
+    s
 }
 
 /// Escape LIKE wildcards (with backslash as escape character).
@@ -342,6 +358,20 @@ mod tests {
     #[test]
     fn escaping() {
         assert_eq!(like_escape("foo%bar_ba\\z"), "foo\\%bar\\_ba\\\\z");
+    }
+
+    #[test]
+    fn dash_wrapper_stripping() {
+        assert_eq!(
+            strip_dash_wrappers("<dash_entry_menuDescription=impl%20Vec%20-%20Vec::set_len>doc.rust-lang.org/std/vec/struct.Vec.html"),
+            "doc.rust-lang.org/std/vec/struct.Vec.html"
+        );
+        assert_eq!(
+            strip_dash_wrappers("<dash_target=x><dash_content=y>nested.html"),
+            "nested.html"
+        );
+        assert_eq!(strip_dash_wrappers("plain.html"), "plain.html");
+        assert_eq!(strip_dash_wrappers("<unterminated"), "<unterminated");
     }
 
     #[test]
