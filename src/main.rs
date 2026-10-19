@@ -168,12 +168,6 @@ fn find_by_id(node: &Handle, target: &str) -> Option<(Handle, usize)> {
     None
 }
 
-/// Empty `<a>` elements are pure anchor markers (Dash injects them into
-/// summaries, doxygen/Qt use them as section anchors); they carry no content.
-fn is_empty_anchor(node: &Handle) -> bool {
-    tag_of(node) == Some("a") && node.children.borrow().is_empty()
-}
-
 /// Upgrade the weak parent pointer of a node (the Cell is restored
 /// immediately; rcdom trees are single-threaded).
 fn parent_of(node: &Handle) -> Option<Handle> {
@@ -183,29 +177,19 @@ fn parent_of(node: &Handle) -> Option<Handle> {
     parent
 }
 
-/// Slice a parsed DOM down to the section addressed by `name`. The matching
-/// element is first widened upward while it is its parent's only element
-/// child (rustdoc nests the `id`-bearing header section inside a
-/// `<summary>` whose siblings carry the body). The section then runs from
-/// that element through its following siblings up to the next `<section>`
-/// or the next element of its own tag type, wrapped in a document node when
-/// more than one element is taken. Returns `None` when no candidate anchor
-/// exists.
+/// Slice a parsed DOM down to the section addressed by `name`. If the
+/// matching element sits inside a `<summary>` — a header wrapper per spec
+/// (rustdoc nests the `id`-bearing section there while the body lives next
+/// to it inside the parent `<details>`) — the selection starts at that
+/// `<details>` instead. The section then runs from the selected element
+/// through its following siblings up to the next `<section>` or the next
+/// element of its own tag type, wrapped in a document node when more than
+/// one element is taken. Returns `None` when no candidate anchor exists.
 fn extract_section(tree: &Handle, name: &str) -> Option<Handle> {
     let (mut parent, mut idx) = anchor_candidates(name)
         .iter()
         .find_map(|cand| find_by_id(tree, cand))?;
-    loop {
-        let only_element_child = parent
-            .children
-            .borrow()
-            .iter()
-            .filter(|k| tag_of(k).is_some() && !is_empty_anchor(k))
-            .count()
-            == 1;
-        if !only_element_child {
-            break;
-        }
+    while tag_of(&parent) == Some("summary") {
         let Some(p) = parent_of(&parent) else { break };
         let Some(pi) = p
             .children
@@ -447,6 +431,19 @@ mod tests {
 <section id="method.set_len" class="method"><h4>pub unsafe fn set_len</h4><p>SETS sets the length.</p><details><summary>Example</summary><p>EXAMPLE inside toggle</p></details></section>
 <section id="trait-implementations-list"><h2>Traits</h2><p>TRAIT noise</p></section>
 </section></body></html>"#;
+
+    #[test]
+    fn extract_section_promotes_past_summary_despite_chrome() {
+        // rustdoc method summaries also carry badge spans after the id
+        // section; the docblock body must still come along.
+        let html = r#"<body>
+<details><summary><section id="method.a"><h4>fn a()</h4></section><span class="stable">1.0.0</span></summary><div class="docblock"><p>AAA body with examples</p></div></details>
+<details><summary><section id="method.b"><h4>fn b()</h4></section></summary><div class="docblock"><p>BBB body</p></div></details>
+</body>"#;
+        let s = extract_markdown(html, "method.a").unwrap();
+        assert!(s.contains("AAA body with examples"), "{s}");
+        assert!(!s.contains("BBB"), "next method leaked: {s}");
+    }
 
     #[test]
     fn fragment_targets() {
