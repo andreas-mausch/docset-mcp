@@ -1,46 +1,26 @@
 # zeal-docs-mcp
 
-MCP server that gives AI assistants offline access to your [Zeal](https://zealdocs.org)
-/ Dash docsets — no web lookup for API signatures needed.
+Give your AI assistant **offline documentation lookup**.
 
-Written in Rust against the official [`rmcp`](https://crates.io/crates/rmcp) SDK
-(MCP spec 2026-07-28, backwards compatible). Single static binary, read-only access.
+`zeal-docs-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
+(MCP) server that serves the [Zeal](https://zealdocs.org) / Dash docsets already
+installed on your machine. Instead of the assistant guessing an API from memory
+— or pulling a doc page through a web search — it looks the real, version-pinned
+documentation up locally and reads it.
 
-## Tools (3 — deliberately lean)
+Built in Rust on the official [`rmcp`](https://crates.io/crates/rmcp) SDK.
+Single static binary, read-only, no network access.
 
-| Tool | Purpose |
-|---|---|
-| `list_docsets` | Inventory of installed docsets (slug, name, entry count, storage format) |
-| `search_docs` | Name search in one docset: exact → prefix → substring ranking, returns `{name, type, path}` |
-| `get_doc` | Fetch a document as clean markdown (scripts/styles stripped, truncatable via `max_chars`) |
-
-Note: docsets are **name** indexes, not full-text. Use qualified identifiers
-(`std::vec::Vec`, `QPushButton::click`), not prose keywords.
-
-## Supported docset layouts
-
-* Classic: `Contents/Resources/Documents/**.html`
-* Newer Zeal downloads: `Contents/Resources/tarix.tgz` + `tarixIndex.db`
-  (raw-deflate-per-record tarix containers, decoded per Zeal's own reader)
-
-Docsets are discovered in `$ZEAL_DOCSETS_PATH` (if set), else Zeal's default
-Linux location `~/.local/share/Zeal/Zeal/docsets` (note the capitalized
-`Zeal/Zeal`, Qt layout), else the first CLI argument overrides both.
-
-## Build & test
+## Quick start
 
 ```sh
-cargo build --release      # binary at target/release/zeal-docs-mcp
-cargo test --release       # unit tests + real-protocol integration tests
+cargo build --release          # -> target/release/zeal-docs-mcp
+cargo test --release           # unit + integration tests
 ```
 
-The integration tests (`tests/integration.rs`) spawn the compiled binary via
-`rmcp`'s client over stdio and run a full MCP session against the docsets
-installed on the machine.
+Then point your MCP client at the binary:
 
-## Wire it into a client
-
-OpenCode (`opencode.json`):
+**OpenCode** (`opencode.json`):
 
 ```json
 {
@@ -53,7 +33,7 @@ OpenCode (`opencode.json`):
 }
 ```
 
-Claude Desktop / any stdio MCP client:
+**Claude Desktop / any stdio MCP client:**
 
 ```json
 {
@@ -63,12 +43,61 @@ Claude Desktop / any stdio MCP client:
 }
 ```
 
-Optionally pass the docset directory as the first argument or set
-`ZEAL_DOCSETS_PATH` in the server env.
+Try asking your assistant: *"What does `std::vec::Vec::set_len` do, according
+to my local Rust docs?"*
+
+## How it works
+
+The assistant discovers three tools:
+
+| Tool | What it does |
+|---|---|
+| `list_docsets` | Shows which docsets are installed (slug, name, entry count) |
+| `search_docs` | Finds symbols/pages by name in one docset, returns `{name, type, path}` |
+| `get_doc` | Returns one page as clean markdown (scripts and styles stripped) |
+
+Typical flow: `list_docsets` → `search_docs` → `get_doc`.
+
+**One important habit:** docset indexes map *names* to pages, not prose.
+Search for qualified identifiers like `std::vec::Vec` or `QPushButton::click`,
+not for phrases like "how to resize a vector".
+
+### Where docsets come from
+
+The server reads — never writes — docsets from, in order of precedence:
+
+1. the first command-line argument, if given
+2. `$ZEAL_DOCSETS_PATH`, if set
+3. Zeal's default location on Linux: `~/.local/share/Zeal/Zeal/docsets`
+   (note the doubled capitalized `Zeal/Zeal` — that is Qt's layout)
+
+Both docset storage formats are supported:
+
+* **classic** — plain HTML under `Contents/Resources/Documents/`
+* **tarix** — newer Zeal downloads pack pages into `tarix.tgz`
+  (one raw-deflate record per file), indexed by `tarixIndex.db`
+
+## Project layout
+
+```
+src/main.rs      MCP server, tool definitions, HTML -> markdown
+src/docsets.rs   docset discovery, index search, content lookup
+src/tarix.rs     reader for the tarix archive format
+tests/           integration tests: real MCP client driving the binary
+```
+
+The integration tests spawn the compiled binary through `rmcp`'s own client
+over stdio and run a full session (handshake, tool listing, tool calls)
+against the docsets on your machine. Without any docset installed they skip
+gracefully.
 
 ## Status
 
-v0.1.0 — working with the Rust docset (72k entries, tarix-packed) end to end.
-Not yet handled: HTML `#` fragments pointing into Dash anchor scheme (stripped;
-you get the whole page), docset version reporting (Zeal keeps versions in its
-own DB, not in Info.plist).
+v0.1.0 — end-to-end tested against the Rust docset (72k entries, tarix-packed).
+
+Known limitations:
+
+* `#`-fragments in paths (Dash's internal anchor scheme) are stripped;
+  `get_doc` returns the whole page
+* docset versions are not reported — Zeal keeps them in its own database,
+  not in the docset's `Info.plist`
