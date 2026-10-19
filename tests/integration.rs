@@ -1,9 +1,11 @@
 //! Integration tests: spawn the compiled server binary and drive a real MCP
 //! session over stdio using the official rmcp client.
 //!
-//! Uses the docsets installed on this machine. Set `DOCSET_MCP_ROOT`
-//! to override the search location. Tests that need a docset skip (with a
-//! notice) when none is installed, so the suite stays green on bare CI.
+//! By default the tests run against a self-generated fixture docset (see
+//! `tests/fixture/`), one classic and one tarix docset. Set
+//! `DOCSET_MCP_ROOT` to point the same suite at real docsets instead.
+
+mod fixture;
 
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
 use rmcp::service::{Peer, RoleClient, RunningService};
@@ -20,23 +22,7 @@ fn server_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_docset-mcp"))
 }
 
-fn docset_root() -> PathBuf {
-    match std::env::var("DOCSET_MCP_ROOT") {
-        Ok(p) if !p.is_empty() => PathBuf::from(p),
-        _ => {
-            let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-            PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join("Zeal")
-                .join("Zeal")
-                .join("docsets")
-        }
-    }
-}
-
-async fn connect() -> RunningService<RoleClient, ()> {
-    let root = docset_root();
+async fn connect_at(root: PathBuf) -> RunningService<RoleClient, ()> {
     ().serve(
         TokioChildProcess::new(Command::new(server_binary()).configure(move |cmd| {
             cmd.arg(root);
@@ -73,13 +59,28 @@ async fn call(peer: &Peer<RoleClient>, name: &str, args: Value) -> CallToolResul
         .unwrap_or_else(|e| panic!("tools/call {name} failed: {e}"))
 }
 
+/// Parse the JSON payload of a tool result.
+fn result_json(res: &CallToolResult) -> Value {
+    assert!(!is_error(res), "tool errored: {}", result_text(res));
+    serde_json::from_str(&result_text(res)).expect("valid JSON result")
+}
+
 /// Spawn a fresh server per test so session state is fully isolated.
 async fn with_session<F, Fut>(f: F)
 where
     F: FnOnce(Peer<RoleClient>) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    let running = connect().await;
+    with_session_at(fixture::test_root(), f).await;
+}
+
+/// Like [`with_session`], but pinned to a specific docset root.
+async fn with_session_at<F, Fut>(root: PathBuf, f: F)
+where
+    F: FnOnce(Peer<RoleClient>) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let running = connect_at(root).await;
     let body = f(running.peer().clone());
     tokio::time::timeout(SESSION_TIMEOUT, body)
         .await
@@ -102,12 +103,13 @@ async fn handshake_advertises_three_tools() {
 async fn list_docsets_returns_inventory() {
     with_session(|peer| async move {
         let res = call(&peer, "list_docsets", json!({})).await;
-        assert!(!is_error(&res), "list_docsets errored: {}", result_text(&res));
-        let docsets: Vec<Value> =
-            serde_json::from_str(&result_text(&res)).expect("valid JSON inventory");
-        for d in &docsets {
+        let docsets = result_json(&res);
+        let docsets = docsets.as_array().expect("inventory is a JSON array");
+        for d in docsets {
             assert!(d["slug"].is_string(), "entry missing slug: {d}");
+            assert!(d["name"].is_string(), "entry missing name: {d}");
             assert!(d["entries"].is_number(), "entry missing entries: {d}");
+            assert!(d["storage"].is_string(), "entry missing storage: {d}");
         }
         eprintln!("inventory: {} docset(s)", docsets.len());
     })
@@ -134,46 +136,142 @@ async fn unknown_docset_reports_error_result() {
 }
 
 #[tokio::test]
-async fn search_and_fetch_roundtrip() {
-    with_session(|peer| async move {
-        let inventory = call(&peer, "list_docsets", json!({})).await;
-        let docsets: Vec<Value> =
-            serde_json::from_str(&result_text(&inventory)).expect("inventory JSON");
-        let Some(docset) = docsets.first().and_then(|d| d["slug"].as_str()) else {
-            eprintln!("SKIP: no docset installed; set DOCSET_MCP_ROOT to enable");
-            return;
-        };
+async fn search_ranks_exact_before_prefix_before_substring() {
+    with_session_at(fixture::root().to_path_buf(), |peer| async move {
+        let res = call(&peer, "search_docs", json!({"docset": "example", "query": "Widget"})).await;
+        let hits = result_json(&res);
+        let hits = hits.as_array().unwrap();
+        let names: Vec<&str> = hits.iter().map(|h| h["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            ["Widget", "Widget::get", "Widget::new", "Widget::set"],
+            "unexpected ranking: {names:?}"
+        );
+    })
+    .await;
+}
 
-        // Prefix-style query: most docsets contain an index page.
+#[tokio::test]
+async fn classic_roundtrip_search_then_get_doc() {
+    with_session_at(fixture::root().to_path_buf(), |peer| async move {
         let res = call(
             &peer,
             "search_docs",
-            json!({"docset": docset, "query": "a", "limit": 5}),
+            json!({"docset": "example", "query": "Widget", "limit": 5}),
         )
         .await;
-        assert!(!is_error(&res), "search errored: {}", result_text(&res));
-        let hits: Vec<Value> =
-            serde_json::from_str(&result_text(&res)).expect("hits JSON");
-        assert!(!hits.is_empty(), "search 'a' in {docset} returned no hits");
-        for hit in &hits {
-            assert!(hit["name"].is_string() && hit["path"].is_string(), "bad hit: {hit}");
-        }
+        let hits = result_json(&res);
+        let hit = &hits[0];
+        assert_eq!(hit["name"], "Widget");
+        assert_eq!(hit["type"], "Class");
+        assert_eq!(hit["path"], "widget.html");
 
-        let path = hits[0]["path"].as_str().unwrap();
         let doc = call(
             &peer,
             "get_doc",
-            json!({"docset": docset, "path": path, "max_chars": 2000}),
+            json!({"docset": "example", "path": hit["path"]}),
         )
         .await;
-        assert!(!is_error(&doc), "get_doc({path}) errored: {}", result_text(&doc));
+        assert!(!is_error(&doc), "get_doc errored: {}", result_text(&doc));
         let text = result_text(&doc);
-        assert!(!text.is_empty(), "get_doc returned empty content");
         assert!(
-            text.chars().count() <= 2000 + 64, // truncation marker headroom
+            text.contains("A widget is a small interactive component"),
+            "page content missing: {text}"
+        );
+        assert!(!text.contains("NOISE"), "script content leaked into markdown");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_doc_strips_url_fragments() {
+    with_session_at(fixture::root().to_path_buf(), |peer| async move {
+        let res = call(
+            &peer,
+            "get_doc",
+            json!({"docset": "example", "path": "widget.html#get"}),
+        )
+        .await;
+        assert!(!is_error(&res), "fragment path rejected: {}", result_text(&res));
+        assert!(
+            result_text(&res).contains("Widget::get"),
+            "unexpected content: {}",
+            result_text(&res)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_doc_honors_max_chars() {
+    with_session_at(fixture::root().to_path_buf(), |peer| async move {
+        let res = call(
+            &peer,
+            "get_doc",
+            json!({"docset": "example", "path": "widget.html", "max_chars": 200}),
+        )
+        .await;
+        assert!(!is_error(&res), "get_doc errored: {}", result_text(&res));
+        let text = result_text(&res);
+        assert!(
+            text.chars().count() <= 200 + 64, // truncation marker headroom
             "max_chars not honored: {} chars",
             text.chars().count()
         );
+        assert!(text.contains("truncated"), "missing truncation marker");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn tarix_roundtrip_with_percent_encoded_index_paths() {
+    with_session_at(fixture::root().to_path_buf(), |peer| async move {
+        // The tarix fixture indexes `std%2Dvec.html` while the file inside
+        // the archive is stored decoded as `std-vec.html`; the fetch must
+        // transparently percent-decode.
+        let res = call(&peer, "search_docs", json!({"docset": "example-tarix", "query": "std"})).await;
+        let hits = result_json(&res);
+        let hit = hits
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["name"] == "std::vec")
+            .expect("std::vec hit present");
+        assert_eq!(hit["path"], "std%2Dvec.html");
+
+        let doc = call(
+            &peer,
+            "get_doc",
+            json!({"docset": "example-tarix", "path": hit["path"]}),
+        )
+        .await;
+        assert!(!is_error(&doc), "tarix get_doc errored: {}", result_text(&doc));
+        assert!(
+            result_text(&doc).contains("std::vec"),
+            "unexpected content: {}",
+            result_text(&res)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn both_storage_layouts_are_reported() {
+    with_session_at(fixture::root().to_path_buf(), |peer| async move {
+        let res = call(&peer, "list_docsets", json!({})).await;
+        let docsets = result_json(&res);
+        let storage_of = |slug: &str| {
+            docsets
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["slug"] == slug)
+                .unwrap_or_else(|| panic!("docset '{slug}' missing from inventory"))
+                ["storage"]
+                .clone()
+        };
+        assert_eq!(storage_of("example"), "documents");
+        assert_eq!(storage_of("example-tarix"), "tarix");
     })
     .await;
 }
