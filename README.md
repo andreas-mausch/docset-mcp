@@ -181,9 +181,12 @@ tests/           integration tests: real MCP client driving the binary
 ```
 
 The integration tests spawn the compiled binary through `rmcp`'s own client
-over stdio and run a full session (handshake, tool listing, tool calls)
-against the docsets on your machine. Without any docset installed they skip
-gracefully.
+over stdio and HTTP and run full sessions (handshake, tool listing, tool
+calls) against a **self-generated fixture docset** (`tests/fixture/`): one
+classic and one tarix docset, built into a temp directory at test time —
+no binary blobs in git, no dependence on locally installed docsets.
+Set `DOCSET_MCP_ROOT` to additionally run the transport-generic tests
+against your real docsets.
 
 ## Status
 

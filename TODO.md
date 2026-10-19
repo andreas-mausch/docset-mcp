@@ -1,2 +1,3 @@
-- clap benutzen
-- integration tests: zeigen sie aufs home dir? wir sollten ein beispiel docset für die integration tests haben! wirklich schlecht so aktuell
+- [x] clap benutzen
+- [x] integration tests: Beispiel-docset (tests/fixture/) statt Home-Dir;
+      DOCSET_MCP_ROOT überschreibt weiterhin
