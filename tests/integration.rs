@@ -144,7 +144,15 @@ async fn search_ranks_exact_before_prefix_before_substring() {
         let names: Vec<&str> = hits.iter().map(|h| h["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["Widget", "Widget (dash)", "Widget::get", "Widget::new", "Widget::set"],
+            [
+                "Widget",
+                "Widget (dash)",
+                "Widget (rustdoc)",
+                "Widget::fancy",
+                "Widget::get",
+                "Widget::new",
+                "Widget::set"
+            ],
             "unexpected ranking: {names:?}"
         );
     })
@@ -247,6 +255,61 @@ async fn get_doc_honors_max_chars() {
             text.chars().count()
         );
         assert!(text.contains("truncated"), "missing truncation marker");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_doc_resolves_dash_fragment_to_section() {
+    with_session_at(fixture::root().to_path_buf(), |peer| async move {
+        // Dash fragment #//dash_ref_42/Method/fancy/0 -> rustdoc anchor
+        // "method.fancy": the result must contain only that section.
+        let res = call(
+            &peer,
+            "get_doc",
+            json!({"docset": "example", "path": "rustdoc_like.html#//dash_ref_42/Method/fancy/0"}),
+        )
+        .await;
+        assert!(!is_error(&res), "fragment get_doc errored: {}", result_text(&res));
+        let text = result_text(&res);
+        assert!(text.contains("FANCINESS"), "target section missing: {text}");
+        assert!(text.contains("Widget::fancy"), "details content missing: {text}");
+        assert!(!text.contains("NEWBERRY"), "sibling section leaked");
+        assert!(!text.contains("TRAITNOISE"), "following section leaked");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_doc_explicit_section_param() {
+    with_session_at(fixture::root().to_path_buf(), |peer| async move {
+        let res = call(
+            &peer,
+            "get_doc",
+            json!({"docset": "example", "path": "rustdoc_like.html", "section": "new"}),
+        )
+        .await;
+        assert!(!is_error(&res), "section get_doc errored: {}", result_text(&res));
+        let text = result_text(&res);
+        assert!(text.contains("NEWBERRY"), "target section missing: {text}");
+        assert!(!text.contains("FANCINESS"), "sibling section leaked");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_doc_falls_back_when_anchor_unknown() {
+    with_session_at(fixture::root().to_path_buf(), |peer| async move {
+        let res = call(
+            &peer,
+            "get_doc",
+            json!({"docset": "example", "path": "rustdoc_like.html#method.nope"}),
+        )
+        .await;
+        assert!(!is_error(&res), "errored instead of falling back: {}", result_text(&res));
+        let text = result_text(&res);
+        // Full page fallback contains everything.
+        assert!(text.contains("Intro prose") && text.contains("FANCINESS"));
     })
     .await;
 }

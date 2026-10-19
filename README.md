@@ -195,7 +195,9 @@ on both transports (stdio and HTTP incl. bearer auth).
 
 Known limitations:
 
-* `#`-fragments in paths (Dash's internal anchor scheme) are stripped;
-  `get_doc` returns the whole page
+* `#`-fragments in paths (Dash's internal anchor scheme) are used to scope
+  `get_doc` to the matching section when the page exposes a resolvable HTML
+  anchor (rustdoc-style `id="method.set_len"` etc.); otherwise `get_doc`
+  returns the whole page
 * docset versions are not reported — Zeal keeps them in its own database,
   not in the docset's `Info.plist`

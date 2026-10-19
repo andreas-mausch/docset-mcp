@@ -43,6 +43,12 @@ struct GetDocParams {
     pub docset: String,
     /// Document path as returned by search_docs (URL fragment is stripped automatically).
     pub path: String,
+    /// Optional section anchor within the page, e.g. "method.set_len".
+    /// When omitted, a fragment in `path` (`#method.set_len` or Dash-style
+    /// `#//dash_ref_1/Method/set_len/0`) targets the section on its own.
+    /// Falls back to the full page when the target cannot be resolved.
+    #[serde(default)]
+    pub section: Option<String>,
     /// Maximum characters of markdown to return (default 40000, hard max 100000).
     #[serde(default)]
     pub max_chars: Option<usize>,
@@ -83,6 +89,92 @@ const SKIP_TAGS: &[&str] = &[
     "script", "style", "noscript", "link", "meta", "iframe", "form", "button", "nav",
 ];
 
+/// Extract a section-target name from a document path's fragment.
+/// Dash stores opaque fragments like `//dash_ref_156798/Method/set%5Flen/0`
+/// (name is the component after the kind); plain HTML anchors
+/// (`method.set_len`) pass through unchanged.
+fn section_from_fragment(path: &str) -> Option<String> {
+    let frag = path.split_once('#')?.1;
+    if frag.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = frag.split('/').collect();
+    let name = match parts.iter().position(|p| p.starts_with("dash_ref_")) {
+        Some(i) => *parts.get(i + 2)?,
+        None => frag,
+    };
+    let name = docsets::percent_decode(name);
+    (!name.is_empty()).then_some(name)
+}
+
+/// Candidate HTML anchor ids for a section name, most specific first.
+/// Names that already carry a family prefix (`method.set_len`) are used
+/// verbatim.
+fn anchor_candidates(name: &str) -> Vec<String> {
+    if name.contains('.') {
+        return vec![name.to_string()];
+    }
+    const FAMILIES: &[&str] = &[
+        "method.",
+        "tymethod.",
+        "variant.",
+        "structfield.",
+        "associatedconstant.",
+        "constant.",
+        "type.",
+        "trait.",
+        "fn.",
+    ];
+    let mut v: Vec<String> = FAMILIES
+        .iter()
+        .map(|f| format!("{f}{name}"))
+        .collect();
+    v.push(name.to_string());
+    v
+}
+
+/// Tag name of the element whose opening tag starts at `s` (which must
+/// begin with '<').
+fn tag_name(s: &str) -> Option<&str> {
+    let s = s.strip_prefix('<')?;
+    let end = s
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(s.len());
+    if end == 0 {
+        None
+    } else {
+        Some(&s[..end])
+    }
+}
+
+/// Slice HTML down to the section addressed by `name`: from the opening tag
+/// of the element carrying the matching `id` up to the next `<section` or
+/// the next element of the anchor's own tag type (siblings), or the
+/// document end. Returns `None` when no candidate anchor exists.
+fn extract_section(html: &str, name: &str) -> Option<String> {
+    for cand in anchor_candidates(name) {
+        for q in ['\'', '"'] {
+            let pat = format!("id={q}{cand}{q}");
+            let Some(id_pos) = html.find(&pat) else {
+                continue;
+            };
+            let after = id_pos + pat.len();
+            let start = html[..id_pos].rfind('<')?;
+            let anchor_tag = tag_name(&html[start..]).unwrap_or("section");
+            let mut end = html.len();
+            for marker in ["<section", &format!("<{anchor_tag}")] {
+                if let Some(rel) = html[after..].find(marker) {
+                    end = end.min(after + rel);
+                }
+            }
+            if end > start {
+                return Some(html[start..end].to_string());
+            }
+        }
+    }
+    None
+}
+
 #[tool_router]
 impl DocsetServer {
     #[tool(
@@ -108,7 +200,7 @@ impl DocsetServer {
     }
 
     #[tool(
-        description = "Fetch one document from an installed docset and return it as markdown. `path` must come from search_docs results. Long pages are truncated to `max_chars`."
+        description = "Fetch one document (or a single section of it) from an installed docset and return it as markdown. `path` must come from search_docs results. If the docset targets a specific symbol via its path fragment (or via the explicit `section` parameter, e.g. \"method.set_len\"), only that section is returned for HTML pages; otherwise the whole page. Long results are truncated to `max_chars` (hard max 100000)."
     )]
     fn get_doc(&self, Parameters(p): Parameters<GetDocParams>) -> CallToolResult {
         let docset = match self.resolve(&p.docset) {
@@ -122,11 +214,20 @@ impl DocsetServer {
         let raw = String::from_utf8_lossy(&bytes);
         let looks_html = p.path.contains(".htm") || raw.trim_start().starts_with('<');
         let text = if looks_html {
+            // Scope to a section when the caller or the path fragment asks for
+            // one; silently fall back to the full page.
+            let target = p
+                .section
+                .as_deref()
+                .map(str::to_owned)
+                .or_else(|| section_from_fragment(&p.path));
+            let scoped = target.as_deref().and_then(|t| extract_section(&raw, t));
+            let source = scoped.as_deref().unwrap_or(raw.as_ref());
             htmd::HtmlToMarkdown::builder()
                 .skip_tags(SKIP_TAGS.to_vec())
                 .build()
-                .convert(&raw)
-                .unwrap_or_else(|_| raw.into_owned())
+                .convert(source)
+                .unwrap_or_else(|_| source.to_string())
         } else {
             raw.into_owned()
         };
@@ -263,4 +364,57 @@ async fn serve_http(docsets: Vec<Docset>, addr: &str) -> anyhow::Result<()> {
 
 fn token_hint() -> bool {
     std::env::var("DOCSET_MCP_TOKEN").is_ok_and(|t| !t.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: &str = r#"<html><body>
+<section id="main-content"><h1>Struct Widget</h1><p>Intro prose.</p>
+<section id="method.new" class="method"><h4>pub fn new()</h4><p>CREATES creates a widget.</p></section>
+<section id="method.set_len" class="method"><h4>pub unsafe fn set_len</h4><p>SETS sets the length.</p><details><summary>Example</summary><p>EXAMPLE inside toggle</p></details></section>
+<section id="trait-implementations-list"><h2>Traits</h2><p>TRAIT noise</p></section>
+</section></body></html>"#;
+
+    #[test]
+    fn fragment_targets() {
+        assert_eq!(
+            section_from_fragment("struct.Vec.html#//dash_ref_156798/Method/set%5Flen/0").as_deref(),
+            Some("set_len")
+        );
+        assert_eq!(
+            section_from_fragment("page.html#method.set_len").as_deref(),
+            Some("method.set_len")
+        );
+        assert_eq!(section_from_fragment("page.html"), None);
+        assert_eq!(section_from_fragment("page.html#"), None);
+    }
+
+    #[test]
+    fn extracts_rustdoc_style_section() {
+        let s = extract_section(PAGE, "method.set_len").unwrap();
+        assert!(s.contains("SETS") && s.contains("EXAMPLE inside toggle"));
+        assert!(!s.contains("CREATES"), "previous section leaked");
+        assert!(!s.contains("TRAIT"), "following section leaked");
+
+        // Family guessing: bare name resolves to method.*
+        let s = extract_section(PAGE, "new").unwrap();
+        assert!(s.contains("CREATES"));
+        assert!(!s.contains("SETS"));
+    }
+
+    #[test]
+    fn extract_section_falls_back_without_anchor() {
+        assert!(extract_section(PAGE, "method.does_not_exist").is_none());
+        assert!(extract_section("<p>no ids here</p>", "set_len").is_none());
+    }
+
+    #[test]
+    fn tag_names() {
+        assert_eq!(tag_name(r#"<section id="x">"#), Some("section"));
+        assert_eq!(tag_name("<details>"), Some("details"));
+        assert_eq!(tag_name("<h4>"), Some("h4"));
+        assert_eq!(tag_name("<>"), None);
+    }
 }

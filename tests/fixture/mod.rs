@@ -58,6 +58,21 @@ pub const CLASSIC_WIDGET_HTML: &str = r#"<!DOCTYPE html>
 </html>
 "#;
 
+/// Mimics the rustdoc >= 1.7x layout: one `<section id="method.*">` per
+/// method, used to verify fragment/section extraction.
+pub const RUSTDOC_LIKE_HTML: &str = r#"<!DOCTYPE html>
+<html>
+<head><title>Widget (rustdoc-like)</title></head>
+<body>
+<section id="main-content"><h1>Struct Widget</h1><p>Intro prose about widgets.</p>
+<section id="method.new" class="method"><h4>pub fn new()</h4><p>NEWBERRY creates a brand new widget.</p></section>
+<section id="method.fancy" class="method"><h4>pub fn fancy()</h4><p>FANCINESS sets the fancy property.</p><details><summary>Example</summary><p>let w = Widget::fancy();</p></details></section>
+<section id="trait-implementations-list"><h2>Trait Implementations</h2><p>TRAITNOISE blanket impls go here.</p></section>
+</section>
+</body>
+</html>
+"#;
+
 // Page content (tarix docset)
 
 pub const TARIX_ALPHA_HTML: &str = r#"<!DOCTYPE html>
@@ -145,6 +160,7 @@ fn build_classic(docset: &Path) {
     std::fs::create_dir_all(&docs).expect("create Documents dir");
     std::fs::write(docs.join("index.html"), CLASSIC_INDEX_HTML).unwrap();
     std::fs::write(docs.join("widget.html"), CLASSIC_WIDGET_HTML).unwrap();
+    std::fs::write(docs.join("rustdoc_like.html"), RUSTDOC_LIKE_HTML).unwrap();
     std::fs::write(docset.join("Contents/Info.plist"), DOCSET_PLIST).unwrap();
 
     let conn = open_dsidx(docset);
@@ -161,6 +177,13 @@ fn build_classic(docset: &Path) {
                 "Widget (dash)",
                 "Method",
                 "<dash_entry_menuDescription=impl%20Widget%20-%20Widget::fancy>widget.html#fancy",
+            ),
+            // rustdoc-style page with a dash fragment targeting one method.
+            ("Widget (rustdoc)", "Struct", "rustdoc_like.html"),
+            (
+                "Widget::fancy",
+                "Method",
+                "rustdoc_like.html#//dash_ref_42/Method/fancy/0",
             ),
         ],
     );
