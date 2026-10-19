@@ -18,16 +18,19 @@ cargo build --release          # -> target/release/zeal-docs-mcp
 cargo test --release           # unit + integration tests
 ```
 
-Then point your MCP client at the binary:
+Then point your MCP client at the binary.
 
-**OpenCode** (`opencode.json`):
+**OpenCode via stdio** (`opencode.jsonc`, V2 `mcp.servers` layout):
 
-```json
+```jsonc
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "zeal-docs": {
-      "type": "local",
-      "command": ["/ABSOLUTE/PATH/TO/zeal-docs-mcp"]
+    "servers": {
+      "zeal-docs": {
+        "type": "local",
+        "command": ["/ABSOLUTE/PATH/TO/zeal-docs-mcp"]
+      }
     }
   }
 }
@@ -61,6 +64,42 @@ ZEAL_MCP_TOKEN=secret zeal-docs-mcp --http
 
 With `ZEAL_MCP_TOKEN` set, every request must carry
 `Authorization: Bearer <token>`; without it the server answers `401`.
+
+### OpenCode via HTTP
+
+Start the server (optionally with auth), then register it as a **remote**
+MCP server:
+
+```sh
+ZEAL_MCP_TOKEN=secret zeal-docs-mcp --http
+opencode mcp add zeal-docs --global --url http://127.0.0.1:8000/mcp
+```
+
+Or configure it by hand (`opencode.jsonc`). Since this server uses a bearer
+header instead of OAuth, disable OAuth and reference the token via
+`{env:...}` — never write the secret into the file:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "zeal-docs": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8000/mcp",
+        "oauth": false,
+        "headers": {
+          "Authorization": "Bearer {env:ZEAL_MCP_TOKEN}"
+        }
+      }
+    }
+  }
+}
+```
+
+Without `ZEAL_MCP_TOKEN` the server needs no `oauth`/`headers` fields —
+`type` and `url` are enough. Verify with `opencode mcp list` (expect
+`✓ zeal-docs  connected`).
 
 > **Caveat:** the HTTP mode is built for loopback use. Host-header validation
 > only accepts `localhost`/`127.0.0.1`/`::1` (rmcp defaults), so binding to
