@@ -1,35 +1,41 @@
 # TODO
 
-## 1. Real HTML parsing for section extraction (important!)
-
-`extract_section()` in src/main.rs scans raw HTML with string search.
-Fundamental design flaw: matches can land anywhere (script/style,
-HTML comments, attribute values containing `<`), and unquoted
-attributes or letter case are ignored. Goal: DOM-based
-(e.g. scraper/markup5ever) -> select([id=...]) -> sibling boundary
--> serialize -> htmd. Until then note: the fallback to the full page
-only triggers when truly no anchor matches — false positives are
-possible.
-
-## 2. Support `name` attributes as anchors
+## 1. Support `name` attributes as anchors
 
 Qt/qdoc (and Dash generators injecting //dash_ref anchors) write
 anchors as `<a name="setGeometry"></a>`, not `id=...` -> currently no
-match, falls back to the full page. Extend the lookup to `name=`.
+match, falls back to the full page. The DOM-based lookup in
+`extract_section()` makes this a one-line extension (also compare the
+`name` attribute).
 
-## 3. Handle empty anchor elements correctly
+## 2. Handle empty anchor elements as section starts
 
-doxygen uses empty `<a class="anchor" id="hash"></a>`: the current
-"next same tag" boundary cuts out almost nothing there — the only
-case where extraction can be worse than the old full-page fallback.
-Rule for empty elements (especially `a`): content starts after the
-closing tag, the cut point is the next heading (h2/h3) or next anchor.
+doxygen uses empty `<a class="anchor" id="hash"></a>`: the anchor
+itself carries no content. Empty `<a>` elements are already ignored as
+sibling noise during upward widening, but when the anchor itself is an
+empty element, content should start after it and the cut point be the
+next heading (h2/h3) or next anchor.
+
+## Done
+
+- Real HTML parsing: `extract_section()` now operates on htmd's own
+  html5ever/rcdom DOM (shared parse, no extra crates, no
+  serialization). Ids in scripts/comments/attribute values can no
+  longer produce false positives; unquoted and upper-case attributes
+  work; wrapper nesting (rustdoc's `summary > section#method.*` with
+  the body in the sibling docblock, Dash's injected empty `<a>`
+  markers) is handled by widening upward while the anchor is its
+  parent's only content child.
 
 ## Open: layout families
 
-Coverage today: rustdoc (verified), Sphinx/PHP exact anchors;
-Qt/doxygen see points 2-3. DevDocs sections only relevant for
-docset generation. There are no standards below
+Coverage today: rustdoc (verified against the real 1.97.1 docset),
+Sphinx/PHP exact anchors; Qt/doxygen see points 1-2. DevDocs sections
+only relevant for docset generation. There are no standards below
 searchIndex(name, type, path) — fragment schemes are
 generator-specific (rustdoc `method.NAME`, javadoc `NAME()`, doxygen
 hashes, Apple/Dash `//dash_ref/N/Type/name/i`).
+
+## test-code in main.rs?? remove there if possible
+
+## does tarix provide it's own format for sections? use it, if possible

@@ -347,6 +347,7 @@ dependencies = [
  "clap",
  "flate2",
  "htmd",
+ "markup5ever_rcdom",
  "plist",
  "rmcp",
  "rusqlite",

@@ -12,6 +12,7 @@ mod docsets;
 mod tarix;
 
 use docsets::Docset;
+use markup5ever_rcdom::{Handle, Node, NodeData};
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
@@ -133,46 +134,112 @@ fn anchor_candidates(name: &str) -> Vec<String> {
     v
 }
 
-/// Tag name of the element whose opening tag starts at `s` (which must
-/// begin with '<').
-fn tag_name(s: &str) -> Option<&str> {
-    let s = s.strip_prefix('<')?;
-    let end = s
-        .find(|c: char| !c.is_ascii_alphanumeric())
-        .unwrap_or(s.len());
-    if end == 0 {
-        None
-    } else {
-        Some(&s[..end])
+/// Whether this element node carries `id` equal to `target`.
+fn has_id(node: &Handle, target: &str) -> bool {
+    match &node.data {
+        NodeData::Element { attrs, .. } => attrs
+            .borrow()
+            .iter()
+            .any(|a| &*a.name.local == "id" && &*a.value == target),
+        _ => false,
     }
 }
 
-/// Slice HTML down to the section addressed by `name`: from the opening tag
-/// of the element carrying the matching `id` up to the next `<section` or
-/// the next element of the anchor's own tag type (siblings), or the
-/// document end. Returns `None` when no candidate anchor exists.
-fn extract_section(html: &str, name: &str) -> Option<String> {
-    for cand in anchor_candidates(name) {
-        for q in ['\'', '"'] {
-            let pat = format!("id={q}{cand}{q}");
-            let Some(id_pos) = html.find(&pat) else {
-                continue;
-            };
-            let after = id_pos + pat.len();
-            let start = html[..id_pos].rfind('<')?;
-            let anchor_tag = tag_name(&html[start..]).unwrap_or("section");
-            let mut end = html.len();
-            for marker in ["<section", &format!("<{anchor_tag}")] {
-                if let Some(rel) = html[after..].find(marker) {
-                    end = end.min(after + rel);
-                }
-            }
-            if end > start {
-                return Some(html[start..end].to_string());
-            }
+/// Tag name of an element node.
+fn tag_of(node: &Handle) -> Option<&str> {
+    match &node.data {
+        NodeData::Element { name, .. } => Some(&*name.local),
+        _ => None,
+    }
+}
+
+/// Pre-order search for the element whose `id` equals `target`; returns its
+/// parent and index within the parent's children. Comments, text and
+/// raw-text (script/style) can never match — only real elements have ids.
+fn find_by_id(node: &Handle, target: &str) -> Option<(Handle, usize)> {
+    for (i, child) in node.children.borrow().iter().enumerate() {
+        if has_id(child, target) {
+            return Some((node.clone(), i));
+        }
+        if let Some(found) = find_by_id(child, target) {
+            return Some(found);
         }
     }
     None
+}
+
+/// Empty `<a>` elements are pure anchor markers (Dash injects them into
+/// summaries, doxygen/Qt use them as section anchors); they carry no content.
+fn is_empty_anchor(node: &Handle) -> bool {
+    tag_of(node) == Some("a") && node.children.borrow().is_empty()
+}
+
+/// Upgrade the weak parent pointer of a node (the Cell is restored
+/// immediately; rcdom trees are single-threaded).
+fn parent_of(node: &Handle) -> Option<Handle> {
+    let weak = node.parent.take();
+    let parent = weak.as_ref().and_then(|w| w.upgrade());
+    node.parent.set(weak);
+    parent
+}
+
+/// Slice a parsed DOM down to the section addressed by `name`. The matching
+/// element is first widened upward while it is its parent's only element
+/// child (rustdoc nests the `id`-bearing header section inside a
+/// `<summary>` whose siblings carry the body). The section then runs from
+/// that element through its following siblings up to the next `<section>`
+/// or the next element of its own tag type, wrapped in a document node when
+/// more than one element is taken. Returns `None` when no candidate anchor
+/// exists.
+fn extract_section(tree: &Handle, name: &str) -> Option<Handle> {
+    let (mut parent, mut idx) = anchor_candidates(name)
+        .iter()
+        .find_map(|cand| find_by_id(tree, cand))?;
+    loop {
+        let only_element_child = parent
+            .children
+            .borrow()
+            .iter()
+            .filter(|k| tag_of(k).is_some() && !is_empty_anchor(k))
+            .count()
+            == 1;
+        if !only_element_child {
+            break;
+        }
+        let Some(p) = parent_of(&parent) else { break };
+        let Some(pi) = p
+            .children
+            .borrow()
+            .iter()
+            .position(|k| std::rc::Rc::ptr_eq(k, &parent))
+        else {
+            break;
+        };
+        parent = p;
+        idx = pi;
+    }
+    let sel = parent.children.borrow()[idx].clone();
+    let sel_tag = tag_of(&sel).unwrap_or("").to_owned();
+    let children = parent.children.borrow();
+    let mut cut = children.len();
+    for (j, sib) in children.iter().enumerate().skip(idx + 1) {
+        if let Some(tag) = tag_of(sib) {
+            if tag == "section" || tag == sel_tag {
+                cut = j;
+                break;
+            }
+        }
+    }
+    let slice: Vec<Handle> = children[idx..cut].to_vec();
+    if slice.len() == 1 {
+        Some(slice.into_iter().next().expect("len checked"))
+    } else {
+        // Synthetic document node holding the slice; htmd walks documents
+        // transparently, so the children render as one flow.
+        let wrapper = Node::new(NodeData::Document);
+        *wrapper.children.borrow_mut() = slice;
+        Some(wrapper)
+    }
 }
 
 #[tool_router]
@@ -213,21 +280,25 @@ impl DocsetServer {
         };
         let raw = String::from_utf8_lossy(&bytes);
         let looks_html = p.path.contains(".htm") || raw.trim_start().starts_with('<');
+        let converter = htmd::HtmlToMarkdown::builder()
+            .skip_tags(SKIP_TAGS.to_vec())
+            .build();
         let text = if looks_html {
-            // Scope to a section when the caller or the path fragment asks for
-            // one; silently fall back to the full page.
-            let target = p
-                .section
-                .as_deref()
-                .map(str::to_owned)
-                .or_else(|| section_from_fragment(&p.path));
-            let scoped = target.as_deref().and_then(|t| extract_section(&raw, t));
-            let source = scoped.as_deref().unwrap_or(raw.as_ref());
-            htmd::HtmlToMarkdown::builder()
-                .skip_tags(SKIP_TAGS.to_vec())
-                .build()
-                .convert(source)
-                .unwrap_or_else(|_| source.to_string())
+            match converter.html_to_tree(&raw) {
+                Ok(tree) => {
+                    // Scope to a section when the caller or the path fragment
+                    // asks for one; silently fall back to the full page.
+                    let target = p
+                        .section
+                        .clone()
+                        .or_else(|| section_from_fragment(&p.path));
+                    let scoped = target.as_deref().and_then(|t| extract_section(&tree, t));
+                    let source: &Handle = scoped.as_ref().unwrap_or(&tree);
+                    converter.tree_to_markdown(source)
+                }
+                // html5ever only errors on I/O problems; serve the raw text.
+                Err(_) => raw.into_owned(),
+            }
         } else {
             raw.into_owned()
         };
@@ -391,30 +462,92 @@ mod tests {
         assert_eq!(section_from_fragment("page.html#"), None);
     }
 
+    /// Parse `html` and run section extraction, mirroring the get_doc flow.
+    fn extract_markdown(html: &str, name: &str) -> Option<String> {
+        let converter = htmd::HtmlToMarkdown::builder()
+            .skip_tags(SKIP_TAGS.to_vec())
+            .build();
+        let tree = converter.html_to_tree(html).unwrap();
+        extract_section(&tree, name).map(|node| converter.tree_to_markdown(&node))
+    }
+
     #[test]
     fn extracts_rustdoc_style_section() {
-        let s = extract_section(PAGE, "method.set_len").unwrap();
+        let s = extract_markdown(PAGE, "method.set_len").unwrap();
         assert!(s.contains("SETS") && s.contains("EXAMPLE inside toggle"));
         assert!(!s.contains("CREATES"), "previous section leaked");
         assert!(!s.contains("TRAIT"), "following section leaked");
 
         // Family guessing: bare name resolves to method.*
-        let s = extract_section(PAGE, "new").unwrap();
+        let s = extract_markdown(PAGE, "new").unwrap();
         assert!(s.contains("CREATES"));
         assert!(!s.contains("SETS"));
     }
 
     #[test]
     fn extract_section_falls_back_without_anchor() {
-        assert!(extract_section(PAGE, "method.does_not_exist").is_none());
-        assert!(extract_section("<p>no ids here</p>", "set_len").is_none());
+        assert!(extract_markdown(PAGE, "method.does_not_exist").is_none());
+        assert!(extract_markdown("<p>no ids here</p>", "set_len").is_none());
     }
 
     #[test]
-    fn tag_names() {
-        assert_eq!(tag_name(r#"<section id="x">"#), Some("section"));
-        assert_eq!(tag_name("<details>"), Some("details"));
-        assert_eq!(tag_name("<h4>"), Some("h4"));
-        assert_eq!(tag_name("<>"), None);
+    fn extract_section_ignores_scripts_and_comments() {
+        let html = r#"<html><body>
+<script>document.write('<section id="method.trap">SCRIPTTRAP</section>');</script>
+<!-- <section id="method.trap">COMMENTTRAP</section> -->
+<p>Body prose.</p>
+</body></html>"#;
+        // Only real elements have ids; raw text and comments never match.
+        assert!(extract_markdown(html, "method.trap").is_none());
+    }
+
+    #[test]
+    fn extract_section_normalizes_attribute_quirks() {
+        // Unquoted and upper-case attribute forms parse to the same DOM.
+        let html = r#"<body>
+<section id=method.a><p>AA content</p></section>
+<section ID="method.b"><p>BB content</p></section>
+</body>"#;
+        let a = extract_markdown(html, "method.a").unwrap();
+        assert!(a.contains("AA") && !a.contains("BB"));
+        let b = extract_markdown(html, "method.b").unwrap();
+        assert!(b.contains("BB") && !b.contains("AA"));
+    }
+
+    #[test]
+    fn extract_section_ascends_through_wrappers() {
+        // rustdoc >= ~1.75 nests the id-bearing header inside a <summary>;
+        // the method body lives next to it inside <details>.
+        let html = r#"<body>
+<details class="toggle method-toggle"><summary><section id="method.a"><h4>fn a()</h4></section></summary><div class="docblock"><p>AAA body</p></div></details>
+<details class="toggle method-toggle"><summary><section id="method.b"><h4>fn b()</h4></section></summary><div class="docblock"><p>BBB body</p></div></details>
+</body>"#;
+        let s = extract_markdown(html, "method.a").unwrap();
+        assert!(s.contains("fn a()") && s.contains("AAA body"), "{s}");
+        assert!(!s.contains("BBB"), "next method leaked: {s}");
+    }
+
+    #[test]
+    fn extract_section_skips_injected_dash_anchors() {
+        // Dash generators inject empty <a> markers before the id section,
+        // so the section is not literally the summary's only child.
+        let html = r#"<body>
+<details><summary><a class="dashAnchor" name="//dash_ref_1/Method/a/0"></a><section id="method.a"><h4>fn a()</h4></section></summary><div class="docblock"><p>AAA body</p></div></details>
+<details><summary><a class="dashAnchor" name="//dash_ref_2/Method/b/0"></a><section id="method.b"><h4>fn b()</h4></section></summary><div class="docblock"><p>BBB body</p></div></details>
+</body>"#;
+        let s = extract_markdown(html, "method.a").unwrap();
+        assert!(s.contains("fn a()") && s.contains("AAA body"), "{s}");
+        assert!(!s.contains("BBB"), "next method leaked: {s}");
+    }
+
+    #[test]
+    fn extract_section_exact_ids_with_punctuation() {
+        // Javadoc-style anchors like foo() are matched verbatim.
+        let html = r#"<body>
+<section id="foo()"><p>FOO docs</p></section>
+<section id="bar()"><p>BAR docs</p></section>
+</body>"#;
+        let s = extract_markdown(html, "foo()").unwrap();
+        assert!(s.contains("FOO") && !s.contains("BAR"));
     }
 }
