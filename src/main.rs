@@ -160,11 +160,32 @@ impl ServerHandler for ZealDocs {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let root = std::env::args()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(docsets::root_from_env_or_default);
+    let mut docset_root: Option<PathBuf> = None;
+    let mut http_addr: Option<String> = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--http" => {
+                http_addr = Some(
+                    args.next()
+                        .unwrap_or_else(|| "127.0.0.1:8000".to_string()),
+                );
+            }
+            "-h" | "--help" => {
+                println!(
+                    "usage: zeal-docs-mcp [DOCSET_ROOT] [--http [ADDR]]\n\n\
+                     Serves Zeal/Dash docsets over MCP.\n\
+                     Default transport: stdio. With --http: Streamable HTTP on\n\
+                     http://ADDR/mcp (default ADDR: 127.0.0.1:8000).\n\
+                     Optional bearer auth via ZEAL_MCP_TOKEN."
+                );
+                return Ok(());
+            }
+            other => docset_root = Some(PathBuf::from(other)),
+        }
+    }
 
+    let root = docset_root.unwrap_or_else(docsets::root_from_env_or_default);
     let docsets = Docset::scan_all(&root);
     eprintln!(
         "zeal-docs-mcp: {} docset(s) in {}",
@@ -177,7 +198,69 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
-    let service = ZealDocs { docsets }.serve(stdio()).await?;
-    service.waiting().await?;
-    Ok(())
+    match http_addr {
+        Some(addr) => serve_http(docsets, &addr).await,
+        None => {
+            let service = ZealDocs { docsets }.serve(stdio()).await?;
+            service.waiting().await?;
+            Ok(())
+        }
+    }
+}
+
+/// Optional bearer-token middleware; active only when `ZEAL_MCP_TOKEN` is set.
+async fn bearer_auth(
+    axum::extract::State(token): axum::extract::State<Option<String>>,
+    headers: axum::http::HeaderMap,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if let Some(expected) = token.as_deref() {
+        let want = format!("Bearer {expected}");
+        let presented = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok());
+        if presented != Some(want.as_str()) {
+            return axum::response::Response::builder()
+                .status(axum::http::StatusCode::UNAUTHORIZED)
+                .body(axum::body::Body::from("missing or invalid bearer token"))
+                .expect("static response");
+        }
+    }
+    next.run(req).await
+}
+
+async fn serve_http(docsets: Vec<Docset>, addr: &str) -> anyhow::Result<()> {
+    use rmcp::transport::streamable_http_server::{
+        session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
+    };
+
+    let token = std::env::var("ZEAL_MCP_TOKEN").ok().filter(|t| !t.is_empty());
+    let service: StreamableHttpService<ZealDocs, LocalSessionManager> = {
+        let docsets = docsets.clone();
+        StreamableHttpService::new(
+            move || Ok(ZealDocs { docsets: docsets.clone() }),
+            Default::default(),
+            StreamableHttpServerConfig::default(),
+        )
+    };
+
+    let app = axum::Router::new()
+        .nest_service("/mcp", service)
+        .layer(axum::middleware::from_fn_with_state(token, bearer_auth));
+
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
+    eprintln!(
+        "zeal-docs-mcp: streamable HTTP on http://{addr}/mcp{}",
+        if token_hint() { " (bearer auth enabled)" } else { "" }
+    );
+    axum::serve(listener, app)
+        .await
+        .map_err(|e| anyhow::anyhow!("http server error: {e}"))
+}
+
+fn token_hint() -> bool {
+    std::env::var("ZEAL_MCP_TOKEN").is_ok_and(|t| !t.is_empty())
 }

@@ -1,0 +1,2 @@
+- clap benutzen
+- integration tests: zeigen sie aufs home dir? wir sollten ein beispiel docset für die integration tests haben! wirklich schlecht so aktuell
