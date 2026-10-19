@@ -189,6 +189,7 @@ path)`, so several schemes are handled:
 | `id="…"` | `id="method.set_len"` | rustdoc, Sphinx/PHP, doxygen hashes |
 | `name="…"` | `<a name="setGeometry">` | Qt/qdoc |
 | empty `<a name>` marker | `<a class="dashAnchor" name="//apple_ref/Builtin/mapfile">` | Dash/Zeal/Apple ref injection |
+| empty `<a id>` inside a heading | `<h2><a class="anchor" id="…"></a> Title</h2>` | doxygen sections/groups |
 
 Fragments are resolved before the lookup:
 
@@ -203,11 +204,14 @@ Fragments are resolved before the lookup:
 
 Selection boundaries adapt to the layout so a slice is exactly one entry:
 a match inside a `<summary>` is promoted to its `<details>` (rustdoc's
-header/body split), and an empty `<a>` marker sitting inside a `<dt>`/`<li>`
-is promoted to that list item, so the term plus its following `<dd>` body
-form the section (texinfo/Dash definition lists). A section then runs to
-the next `<section>` or the next element of its own tag. When nothing
-resolves, `get_doc` gracefully falls back to the whole page.
+header/body split), an empty `<a>` marker inside a `<dt>`/`<li>` is promoted
+to that list item (term plus its following `<dd>` body — texinfo/Dash
+definition lists), and an empty `<a class="anchor">` inside a heading is
+promoted to the heading itself, so the section covers the heading plus the
+body that follows it as its siblings and runs to the next heading (any level)
+or next anchor (doxygen's scheme, where the anchor marks the heading). A plain
+match otherwise runs to the next `<section>` or the next element of its own
+tag. When nothing resolves, `get_doc` gracefully falls back to the whole page.
 
 ## Project layout
 
@@ -248,9 +252,10 @@ returned (still useful, just not scoped).
 | fish | 3.3.1 | — | harmless full-page fallback |
 | Git Cheatsheet | 1.0.14 | — | harmless full-page fallback |
 | SQLite.org | 3.53.3 | custom HTML | full page; its div-based nav chrome leaks a few lines into every page (accepted, no heuristic added) |
-| FFmpeg | 4.0 | doxygen | full page / wide section — doxygen nests the member anchor in a heading inside `div.memitem`; heading-widening is a tracked follow-up |
+| FFmpeg | 4.0 | doxygen | one entry per anchor: a member `<a id>` (sibling before `<h2 class="memtitle">`) scopes to its `div.memitem`; an `<a class="anchor">` inside a heading scopes to that heading plus its body (some members are simply large — e.g. `av_log`'s "referenced by" list) |
 
 Known limitations:
 
-* doxygen's empty `<a id="hash">` anchors and member sections that span to
-  the page end are not yet scoped to a single member
+* a genuinely large single entry (e.g. FFmpeg `av_log`'s "referenced by"
+  list) can exceed `max_chars` and be truncated — the slice is correctly one
+  member/section, its body is simply huge

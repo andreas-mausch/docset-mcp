@@ -166,3 +166,37 @@ fn extract_section_exact_ids_with_punctuation() {
     let s = extract_markdown(html, "foo()");
     assert!(s.contains("FOO") && !s.contains("BAR"));
 }
+
+#[test]
+fn extract_section_empty_anchor_inside_heading_covers_body() {
+    // doxygen nests the section anchor `<a class="anchor" id>` inside the
+    // heading and keeps the body as the heading's following siblings. The
+    // empty anchor carries no content, so the section must start at the
+    // heading and run through the body up to the next heading.
+    let html = r#"<body><div class="textblock">
+<h1><a class="anchor" id="sec1"></a>First Section</h1>
+<p>SEC1 body prose.</p>
+<ul><li>SEC1 list item</li></ul>
+<h1><a class="anchor" id="sec2"></a>Second Section</h1>
+<p>SEC2 body prose.</p>
+</div></body>"#;
+    let s = extract_markdown(html, "sec1");
+    assert!(s.contains("First Section"), "title missing: {s}");
+    assert!(s.contains("SEC1 body prose"), "body missing: {s}");
+    assert!(s.contains("SEC1 list item"), "list body missing: {s}");
+    assert!(!s.contains("SEC2"), "next section leaked: {s}");
+}
+
+#[test]
+fn extract_section_heading_cut_spans_levels() {
+    // A section ends at the next heading of any level, not only the same one.
+    let html = r#"<body>
+<h2><a class="anchor" id="a"></a>Alpha</h2>
+<p>ALPHA body</p>
+<h3><a class="anchor" id="b"></a>Beta</h3>
+<p>BETA body</p>
+</body>"#;
+    let s = extract_markdown(html, "a");
+    assert!(s.contains("ALPHA body"), "own body missing: {s}");
+    assert!(!s.contains("BETA body"), "sub-section leaked: {s}");
+}

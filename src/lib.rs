@@ -203,6 +203,14 @@ fn is_marker_host(tag: &str) -> bool {
     matches!(tag, "dt" | "li")
 }
 
+/// Heading elements `h1`-`h6`. doxygen puts a section's empty
+/// `<a class="anchor" id>` inside the heading and keeps the body as that
+/// heading's following siblings, so a marker found here introduces the
+/// section that starts at the heading.
+fn is_heading(tag: &str) -> bool {
+    matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+}
+
 /// Pre-order search for the element whose `id` or `name` equals `target`;
 /// returns its parent and index within the parent's children. Comments,
 /// text and raw-text (script/style) can never match — only real elements
@@ -233,12 +241,15 @@ fn parent_of(node: &Handle) -> Option<Handle> {
 /// (rustdoc nests the `id`-bearing section there while the body lives next
 /// to it inside the parent `<details>`) — the selection starts at that
 /// `<details>` instead. An empty `<a name/id>` position marker (Dash/Qt)
-/// instead widens to its host `<dt>`/`<li>` so the section covers the term
-/// plus the body that follows it. The section then runs from the selected
-/// element through its following
-/// siblings up to the next `<section>` or the next element of its own tag
-/// type, wrapped in a document node when more than one element is taken.
-/// Returns `None` when no candidate anchor exists.
+/// carries no content of its own, so the section is the block the marker
+/// introduces rather than the marker itself: it widens to a host `<dt>`/`<li>`
+/// (term plus the body that follows) or, for doxygen's `<a class="anchor">`
+/// nested inside a heading, to that heading so the body — which lives in the
+/// heading's following siblings — is included and the cut falls on the next
+/// heading or anchor. Otherwise the section runs from the selected element
+/// through its following siblings up to the next `<section>` or the next
+/// element of its own tag type, wrapped in a document node when more than one
+/// element is taken. Returns `None` when no candidate anchor exists.
 fn extract_section(tree: &Handle, name: &str) -> Option<Handle> {
     let (mut parent, mut idx) = anchor_candidates(name)
         .iter()
@@ -256,14 +267,19 @@ fn extract_section(tree: &Handle, name: &str) -> Option<Handle> {
         parent = p;
         idx = pi;
     }
-    // Empty `<a>` marker: the anchor itself has no content. When it sits
-    // directly inside a list item (`<dt>`/`<li>`), promote the selection to
-    // that host so the section covers the term plus the body following it
-    // (texinfo/Dash place the marker in a `<dt>` term whose definition is a
-    // later `<dd>` sibling).
+    // Empty `<a>` marker: the anchor itself renders nothing, so widen the
+    // selection to the block it names. Two host shapes:
+    //   * `<dt>`/`<li>` (texinfo/Dash): the marker sits in the term while the
+    //     body is a following `<dd>` sibling;
+    //   * a heading (doxygen `<a class="anchor" id>` inside `<h*>`): the body
+    //     lives in the heading's following siblings, and the section boundary
+    //     is the next heading (any level) or the next anchor marker, not the
+    //     marker's own tag.
     let empty_marker = is_empty_anchor(&parent.children.borrow()[idx]);
+    let host_tag = tag_of(&parent).unwrap_or("").to_owned();
+    let mut cut_at_heading = false;
     if empty_marker
-        && is_marker_host(tag_of(&parent).unwrap_or(""))
+        && (is_marker_host(&host_tag) || is_heading(&host_tag))
         && let Some(p) = parent_of(&parent)
     {
         let pi = p
@@ -274,6 +290,7 @@ fn extract_section(tree: &Handle, name: &str) -> Option<Handle> {
         if let Some(pi) = pi {
             parent = p;
             idx = pi;
+            cut_at_heading = is_heading(&host_tag);
         }
     }
     let sel = parent.children.borrow()[idx].clone();
@@ -282,7 +299,10 @@ fn extract_section(tree: &Handle, name: &str) -> Option<Handle> {
     let mut cut = children.len();
     for (j, sib) in children.iter().enumerate().skip(idx + 1) {
         if let Some(tag) = tag_of(sib) {
-            if tag == "section" || tag == sel_tag {
+            if tag == "section"
+                || tag == sel_tag
+                || (cut_at_heading && (is_heading(tag) || (tag == "a" && is_empty_anchor(sib))))
+            {
                 cut = j;
                 break;
             }
