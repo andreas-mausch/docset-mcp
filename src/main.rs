@@ -1,11 +1,11 @@
-//! zeal-docs-mcp — MCP server exposing offline Zeal/Dash docsets.
+//! docset-mcp — MCP server exposing offline Zeal/Dash docsets.
 //!
 //! Tools:
 //! * `list_docsets` — inventory of locally installed docsets
 //! * `search_docs`  — name search within a docset index
 //! * `get_doc`      — fetch one document as clean markdown
 //!
-//! Reads docsets read-only from `$ZEAL_DOCSETS_PATH` or Zeal's default
+//! Reads docsets read-only from `$DOCSET_MCP_ROOT` or Zeal's default
 //! Linux location (`~/.local/share/Zeal/Zeal/docsets`).
 
 mod docsets;
@@ -45,11 +45,11 @@ struct GetDocParams {
 }
 
 #[derive(Clone)]
-struct ZealDocs {
+struct DocsetServer {
     docsets: Vec<Docset>,
 }
 
-impl ZealDocs {
+impl DocsetServer {
     fn resolve(&self, reference: &str) -> Result<&Docset, String> {
         Docset::find(&self.docsets, reference).ok_or_else(|| {
             format!(
@@ -95,7 +95,7 @@ fn strip_blocks(html: &str, tag: &str) -> String {
 }
 
 #[tool_router]
-impl ZealDocs {
+impl DocsetServer {
     #[tool(
         description = "List all locally installed offline documentation docsets (Zeal/Dash format). Returns slug, name, version and entry count. Call this first to discover which docsets are available."
     )]
@@ -151,10 +151,10 @@ impl ZealDocs {
 }
 
 #[tool_handler]
-impl ServerHandler for ZealDocs {
+impl ServerHandler for DocsetServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("zeal-docs-mcp", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new("docset-mcp", env!("CARGO_PKG_VERSION")))
     }
 }
 
@@ -163,17 +163,17 @@ impl ServerHandler for ZealDocs {
 /// By default the server speaks stdio (spawned by the MCP client). Use
 /// --http to run a long-lived Streamable HTTP server instead.
 #[derive(clap::Parser)]
-#[command(name = "zeal-docs-mcp", version, about)]
+#[command(name = "docset-mcp", version, about)]
 struct Cli {
     /// Docset root directory.
-    /// Falls back to $ZEAL_DOCSETS_PATH, then Zeal's default location
+    /// Falls back to $DOCSET_MCP_ROOT, then Zeal's default location
     /// (~/.local/share/Zeal/Zeal/docsets).
-    #[arg(value_name = "DOCSET_ROOT", env = "ZEAL_DOCSETS_PATH")]
+    #[arg(value_name = "DOCSET_ROOT", env = "DOCSET_MCP_ROOT")]
     docset_root: Option<PathBuf>,
 
     /// Serve Streamable HTTP on ADDR instead of stdio.
     /// Without a value: 127.0.0.1:8000. Requires Authorization: Bearer
-    /// <ZEAL_MCP_TOKEN> on every request when ZEAL_MCP_TOKEN is set.
+    /// <DOCSET_MCP_TOKEN> on every request when DOCSET_MCP_TOKEN is set.
     #[arg(
         long,
         value_name = "ADDR",
@@ -194,27 +194,27 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(docsets::root_from_env_or_default);
     let docsets = Docset::scan_all(&root);
     eprintln!(
-        "zeal-docs-mcp: {} docset(s) in {}",
+        "docset-mcp: {} docset(s) in {}",
         docsets.len(),
         root.display()
     );
     if docsets.is_empty() {
         eprintln!(
-            "hint: install docsets via Zeal, or set ZEAL_DOCSETS_PATH / pass the directory as first argument"
+            "hint: install docsets via Zeal, or set DOCSET_MCP_ROOT / pass the directory as first argument"
         );
     }
 
     match cli.http {
         Some(addr) => serve_http(docsets, &addr).await,
         None => {
-            let service = ZealDocs { docsets }.serve(stdio()).await?;
+            let service = DocsetServer { docsets }.serve(stdio()).await?;
             service.waiting().await?;
             Ok(())
         }
     }
 }
 
-/// Optional bearer-token middleware; active only when `ZEAL_MCP_TOKEN` is set.
+/// Optional bearer-token middleware; active only when `DOCSET_MCP_TOKEN` is set.
 async fn bearer_auth(
     axum::extract::State(token): axum::extract::State<Option<String>>,
     headers: axum::http::HeaderMap,
@@ -241,11 +241,11 @@ async fn serve_http(docsets: Vec<Docset>, addr: &str) -> anyhow::Result<()> {
         session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
     };
 
-    let token = std::env::var("ZEAL_MCP_TOKEN").ok().filter(|t| !t.is_empty());
-    let service: StreamableHttpService<ZealDocs, LocalSessionManager> = {
+    let token = std::env::var("DOCSET_MCP_TOKEN").ok().filter(|t| !t.is_empty());
+    let service: StreamableHttpService<DocsetServer, LocalSessionManager> = {
         let docsets = docsets.clone();
         StreamableHttpService::new(
-            move || Ok(ZealDocs { docsets: docsets.clone() }),
+            move || Ok(DocsetServer { docsets: docsets.clone() }),
             Default::default(),
             StreamableHttpServerConfig::default(),
         )
@@ -259,7 +259,7 @@ async fn serve_http(docsets: Vec<Docset>, addr: &str) -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
     eprintln!(
-        "zeal-docs-mcp: streamable HTTP on http://{addr}/mcp{}",
+        "docset-mcp: streamable HTTP on http://{addr}/mcp{}",
         if token_hint() { " (bearer auth enabled)" } else { "" }
     );
     axum::serve(listener, app)
@@ -268,5 +268,5 @@ async fn serve_http(docsets: Vec<Docset>, addr: &str) -> anyhow::Result<()> {
 }
 
 fn token_hint() -> bool {
-    std::env::var("ZEAL_MCP_TOKEN").is_ok_and(|t| !t.is_empty())
+    std::env::var("DOCSET_MCP_TOKEN").is_ok_and(|t| !t.is_empty())
 }

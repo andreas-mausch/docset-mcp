@@ -15,7 +15,7 @@ use tokio::process::{Child, Command};
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn docset_root() -> PathBuf {
-    match std::env::var("ZEAL_DOCSETS_PATH") {
+    match std::env::var("DOCSET_MCP_ROOT") {
         Ok(p) if !p.is_empty() => PathBuf::from(p),
         _ => {
             let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
@@ -29,7 +29,7 @@ fn docset_root() -> PathBuf {
     }
 }
 
-/// Spawn `zeal-docs-mcp --http <addr>` and wait until the port accepts connections.
+/// Spawn `docset-mcp --http <addr>` and wait until the port accepts connections.
 async fn spawn_http_server(token: Option<&str>) -> (Child, String) {
     // Reserve a free port by binding and releasing it again.
     let port = TcpListener::bind("127.0.0.1:0")
@@ -39,7 +39,7 @@ async fn spawn_http_server(token: Option<&str>) -> (Child, String) {
         .unwrap()
         .port();
 
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_zeal-docs-mcp"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_docset-mcp"));
     cmd.arg(docset_root())
         .arg("--http")
         .arg(format!("127.0.0.1:{port}"))
@@ -47,10 +47,10 @@ async fn spawn_http_server(token: Option<&str>) -> (Child, String) {
         .stdout(std::process::Stdio::null());
     match token {
         Some(t) => {
-            cmd.env("ZEAL_MCP_TOKEN", t);
+            cmd.env("DOCSET_MCP_TOKEN", t);
         }
         None => {
-            cmd.env_remove("ZEAL_MCP_TOKEN");
+            cmd.env_remove("DOCSET_MCP_TOKEN");
         }
     }
     let child = cmd.spawn().expect("spawn server");

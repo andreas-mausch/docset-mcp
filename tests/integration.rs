@@ -1,7 +1,7 @@
 //! Integration tests: spawn the compiled server binary and drive a real MCP
 //! session over stdio using the official rmcp client.
 //!
-//! Uses the Zeal docsets installed on this machine. Set `ZEAL_DOCSETS_PATH`
+//! Uses the docsets installed on this machine. Set `DOCSET_MCP_ROOT`
 //! to override the search location. Tests that need a docset skip (with a
 //! notice) when none is installed, so the suite stays green on bare CI.
 
@@ -17,11 +17,11 @@ use tokio::process::Command;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn server_binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_zeal-docs-mcp"))
+    PathBuf::from(env!("CARGO_BIN_EXE_docset-mcp"))
 }
 
 fn docset_root() -> PathBuf {
-    match std::env::var("ZEAL_DOCSETS_PATH") {
+    match std::env::var("DOCSET_MCP_ROOT") {
         Ok(p) if !p.is_empty() => PathBuf::from(p),
         _ => {
             let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
@@ -140,7 +140,7 @@ async fn search_and_fetch_roundtrip() {
         let docsets: Vec<Value> =
             serde_json::from_str(&result_text(&inventory)).expect("inventory JSON");
         let Some(docset) = docsets.first().and_then(|d| d["slug"].as_str()) else {
-            eprintln!("SKIP: no docset installed; set ZEAL_DOCSETS_PATH to enable");
+            eprintln!("SKIP: no docset installed; set DOCSET_MCP_ROOT to enable");
             return;
         };
 

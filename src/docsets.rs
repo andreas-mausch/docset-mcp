@@ -58,7 +58,7 @@ pub fn default_root() -> PathBuf {
 }
 
 pub fn root_from_env_or_default() -> PathBuf {
-    match std::env::var("ZEAL_DOCSETS_PATH") {
+    match std::env::var("DOCSET_MCP_ROOT") {
         Ok(p) if !p.is_empty() => PathBuf::from(p),
         _ => default_root(),
     }

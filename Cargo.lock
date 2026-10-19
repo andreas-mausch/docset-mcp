@@ -339,6 +339,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "docset-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "flate2",
+ "htmd",
+ "plist",
+ "rmcp",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2095,23 +2112,6 @@ dependencies = [
  "quote",
  "syn 3.0.9",
  "synstructure",
-]
-
-[[package]]
-name = "zeal-docs-mcp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "clap",
- "flate2",
- "htmd",
- "plist",
- "rmcp",
- "rusqlite",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

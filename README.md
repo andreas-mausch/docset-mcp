@@ -1,20 +1,20 @@
-# zeal-docs-mcp
+# docset-mcp
 
 Give your AI assistant **offline documentation lookup**.
 
-`zeal-docs-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
+`docset-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
 (MCP) server that serves the [Zeal](https://zealdocs.org) / Dash docsets already
 installed on your machine. Instead of the assistant guessing an API from memory
 — or pulling a doc page through a web search — it looks the real, version-pinned
 documentation up locally and reads it.
 
 Built in Rust on the official [`rmcp`](https://crates.io/crates/rmcp) SDK.
-Single static binary, read-only, no network access.
+Single static binary, read-only, and it fetches nothing from the network.
 
 ## Quick start
 
 ```sh
-cargo build --release          # -> target/release/zeal-docs-mcp
+cargo build --release          # -> target/release/docset-mcp
 cargo test --release           # unit + integration tests
 ```
 
@@ -27,9 +27,9 @@ Then point your MCP client at the binary.
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
-      "zeal-docs": {
+      "docsets": {
         "type": "local",
-        "command": ["/ABSOLUTE/PATH/TO/zeal-docs-mcp"]
+        "command": ["/ABSOLUTE/PATH/TO/docset-mcp"]
       }
     }
   }
@@ -41,7 +41,7 @@ Then point your MCP client at the binary.
 ```json
 {
   "mcpServers": {
-    "zeal-docs": { "command": "/ABSOLUTE/PATH/TO/zeal-docs-mcp" }
+    "docsets": { "command": "/ABSOLUTE/PATH/TO/docset-mcp" }
   }
 }
 ```
@@ -57,12 +57,12 @@ to my local Rust docs?"*
 | **Streamable HTTP** | long-running server, shared instance, remote clients | `http://ADDR/mcp` via `--http [ADDR]`, default `127.0.0.1:8000` |
 
 ```sh
-zeal-docs-mcp --http                    # http://127.0.0.1:8000/mcp
-zeal-docs-mcp --http 0.0.0.0:9000       # any interface (see caveat below)
-ZEAL_MCP_TOKEN=secret zeal-docs-mcp --http
+docset-mcp --http                    # http://127.0.0.1:8000/mcp
+docset-mcp --http 0.0.0.0:9000       # any interface (see caveat below)
+DOCSET_MCP_TOKEN=secret docset-mcp --http
 ```
 
-With `ZEAL_MCP_TOKEN` set, every request must carry
+With `DOCSET_MCP_TOKEN` set, every request must carry
 `Authorization: Bearer <token>`; without it the server answers `401`.
 
 ### OpenCode via HTTP
@@ -71,8 +71,8 @@ Start the server (optionally with auth), then register it as a **remote**
 MCP server:
 
 ```sh
-ZEAL_MCP_TOKEN=secret zeal-docs-mcp --http
-opencode mcp add zeal-docs --global --url http://127.0.0.1:8000/mcp
+DOCSET_MCP_TOKEN=secret docset-mcp --http
+opencode mcp add docsets --global --url http://127.0.0.1:8000/mcp
 ```
 
 Or configure it by hand (`opencode.jsonc`). Since this server uses a bearer
@@ -84,12 +84,12 @@ header instead of OAuth, disable OAuth and reference the token via
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
-      "zeal-docs": {
+      "docsets": {
         "type": "remote",
         "url": "http://127.0.0.1:8000/mcp",
         "oauth": false,
         "headers": {
-          "Authorization": "Bearer {env:ZEAL_MCP_TOKEN}"
+          "Authorization": "Bearer {env:DOCSET_MCP_TOKEN}"
         }
       }
     }
@@ -97,9 +97,9 @@ header instead of OAuth, disable OAuth and reference the token via
 }
 ```
 
-Without `ZEAL_MCP_TOKEN` the server needs no `oauth`/`headers` fields —
+Without `DOCSET_MCP_TOKEN` the server needs no `oauth`/`headers` fields —
 `type` and `url` are enough. Verify with `opencode mcp list` (expect
-`✓ zeal-docs  connected`).
+`✓ docsets  connected`).
 
 ### Poke it with curl
 
@@ -107,7 +107,7 @@ Quick smoke test without any MCP client. Streamable HTTP responses arrive as
 SSE-framed JSON-RPC, so `Accept` must list both media types:
 
 ```sh
-ZEAL_MCP_TOKEN=secret zeal-docs-mcp --http &
+DOCSET_MCP_TOKEN=secret docset-mcp --http &
 
 curl -s -X POST http://127.0.0.1:8000/mcp \
   -H 'Content-Type: application/json' \
@@ -122,7 +122,7 @@ Response (SSE envelope):
 
 ```text
 data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26",
-  "capabilities":{"tools":{}},"serverInfo":{"name":"zeal-docs-mcp","version":"0.1.0"}}}
+  "capabilities":{"tools":{}},"serverInfo":{"name":"docset-mcp","version":"0.1.0"}}}
 ```
 
 Dropping the `Authorization` header must yield `401`:
@@ -161,7 +161,7 @@ not for phrases like "how to resize a vector".
 The server reads — never writes — docsets from, in order of precedence:
 
 1. the first command-line argument, if given
-2. `$ZEAL_DOCSETS_PATH`, if set
+2. `$DOCSET_MCP_ROOT`, if set
 3. Zeal's default location on Linux: `~/.local/share/Zeal/Zeal/docsets`
    (note the doubled capitalized `Zeal/Zeal` — that is Qt's layout)
 
