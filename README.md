@@ -239,15 +239,16 @@ already maps each name to its own file, so whole-page returns are correct;
 "harmless fallback" means the anchor can't be resolved and the full page is
 returned (still useful, just not scoped).
 
-| Docset | Generator | Section behaviour |
-|---|---|---|
-| Rust | rustdoc (tarix) | exact (`#//dash_ref…/Method/name/i` → `id="method.name"`, `<summary>`→`<details>` promotion) |
-| Bash | texinfo + Dash markers (tarix) | exact via `name` anchors (`#//apple_ref/Builtin/name`, empty `<a>`→`<dt>` host promotion) |
-| Kotlin | Dokka | page-per-symbol exact |
-| PostgreSQL | Sphinx | page-per-symbol exact |
-| fish, Git Cheatsheet | — | harmless full-page fallback |
-| SQLite.org | custom HTML | full page; its div-based nav chrome leaks a few lines into every page (accepted, no heuristic added) |
-| FFmpeg | doxygen | full page / wide section — doxygen nests the member anchor in a heading inside `div.memitem`; heading-widening is a tracked follow-up |
+| Docset | Version | Generator | Section behaviour |
+|---|---|---|---|
+| Rust | 1.97.1 | rustdoc (tarix) | exact (`#//dash_ref…/Method/name/i` → `id="method.name"`, `<summary>`→`<details>` promotion) |
+| Bash | 9 (rev) | texinfo + Dash markers (tarix) | exact via `name` anchors (`#//apple_ref/Builtin/name`, empty `<a>`→`<dt>` host promotion) |
+| Kotlin | 1.9.20 | Dokka | page-per-symbol exact |
+| PostgreSQL | 18.4 | Sphinx | page-per-symbol exact |
+| fish | 3.3.1 | — | harmless full-page fallback |
+| Git Cheatsheet | 1.0.14 | — | harmless full-page fallback |
+| SQLite.org | 3.53.3 | custom HTML | full page; its div-based nav chrome leaks a few lines into every page (accepted, no heuristic added) |
+| FFmpeg | 4.0 | doxygen | full page / wide section — doxygen nests the member anchor in a heading inside `div.memitem`; heading-widening is a tracked follow-up |
 
 Known limitations:
 
