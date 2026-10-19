@@ -238,7 +238,8 @@ fn tarix_root_prefix(conn: &Connection) -> Result<String> {
 
 /// Strip Dash's inline path metadata wrappers, e.g.
 /// `<dash_entry_menuDescription=impl Foo - Bar>real/path.html` -> `real/path.html`.
-fn strip_dash_wrappers(s: &str) -> &str {
+#[doc(hidden)] // exposed for integration tests only
+pub fn strip_dash_wrappers(s: &str) -> &str {
     let mut s = s;
     while let Some(rest) = s.strip_prefix('<') {
         match rest.find('>') {
@@ -250,7 +251,8 @@ fn strip_dash_wrappers(s: &str) -> &str {
 }
 
 /// Escape LIKE wildcards (with backslash as escape character).
-fn like_escape(s: &str) -> String {
+#[doc(hidden)] // exposed for integration tests only
+pub fn like_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -265,7 +267,8 @@ fn like_escape(s: &str) -> String {
 }
 
 /// Minimal percent-decoding (docset index paths occasionally use it).
-pub(crate) fn percent_decode(s: &str) -> String {
+#[doc(hidden)] // exposed for integration tests only
+pub fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -351,33 +354,3 @@ fn read_plist_meta(plist: &Path, fallback: &str) -> (String, String, String) {
     (name, id, version)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn escaping() {
-        assert_eq!(like_escape("foo%bar_ba\\z"), "foo\\%bar\\_ba\\\\z");
-    }
-
-    #[test]
-    fn dash_wrapper_stripping() {
-        assert_eq!(
-            strip_dash_wrappers("<dash_entry_menuDescription=impl%20Vec%20-%20Vec::set_len>doc.rust-lang.org/std/vec/struct.Vec.html"),
-            "doc.rust-lang.org/std/vec/struct.Vec.html"
-        );
-        assert_eq!(
-            strip_dash_wrappers("<dash_target=x><dash_content=y>nested.html"),
-            "nested.html"
-        );
-        assert_eq!(strip_dash_wrappers("plain.html"), "plain.html");
-        assert_eq!(strip_dash_wrappers("<unterminated"), "<unterminated");
-    }
-
-    #[test]
-    fn decoding() {
-        assert_eq!(percent_decode("a%2Db"), "a-b");
-        assert_eq!(percent_decode("plain"), "plain");
-        assert_eq!(percent_decode("bad%zz%2"), "bad%zz%2");
-    }
-}

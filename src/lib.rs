@@ -19,7 +19,10 @@ use rmcp::{
 use serde::Deserialize;
 
 pub mod docsets;
-pub(crate) mod tarix;
+/// tarix archive reader. Internal; exposed (and doc-hidden) only so the
+/// integration tests can exercise the low-level helpers directly.
+#[doc(hidden)]
+pub mod tarix;
 
 pub use docsets::Docset;
 
