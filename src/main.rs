@@ -1,0 +1,183 @@
+//! zeal-docs-mcp — MCP server exposing offline Zeal/Dash docsets.
+//!
+//! Tools:
+//! * `list_docsets` — inventory of locally installed docsets
+//! * `search_docs`  — name search within a docset index
+//! * `get_doc`      — fetch one document as clean markdown
+//!
+//! Reads docsets read-only from `$ZEAL_DOCSETS_PATH` or Zeal's default
+//! Linux location (`~/.local/share/Zeal/Zeal/docsets`).
+
+mod docsets;
+mod tarix;
+
+use docsets::Docset;
+use rmcp::{
+    handler::server::wrapper::Parameters,
+    model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
+    schemars, tool, tool_handler, tool_router,
+    transport::stdio,
+    ServerHandler, ServiceExt,
+};
+use serde::Deserialize;
+use std::path::PathBuf;
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SearchParams {
+    /// Docset to search, e.g. "rust", "python_3". See list_docsets.
+    pub docset: String,
+    /// Name (or name fragment) to look up. Search ranking: exact, then prefix, then substring.
+    pub query: String,
+    /// Maximum number of hits to return (default 20, max 100).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct GetDocParams {
+    /// Docset the path belongs to, e.g. "rust".
+    pub docset: String,
+    /// Document path as returned by search_docs (URL fragment is stripped automatically).
+    pub path: String,
+    /// Maximum characters of markdown to return (default 40000).
+    #[serde(default)]
+    pub max_chars: Option<usize>,
+}
+
+#[derive(Clone)]
+struct ZealDocs {
+    docsets: Vec<Docset>,
+}
+
+impl ZealDocs {
+    fn resolve(&self, reference: &str) -> Result<&Docset, String> {
+        Docset::find(&self.docsets, reference).ok_or_else(|| {
+            format!(
+                "docset '{reference}' not found. Installed: {:?}",
+                self.docsets.iter().map(|d| &d.slug).collect::<Vec<_>>()
+            )
+        })
+    }
+}
+
+fn ok(text: String) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(text)])
+}
+
+fn err(text: impl Into<String>) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(text.into())])
+}
+
+/// Remove all `<tag ...> ... </tag>` blocks (e.g. script, style), case-insensitive.
+fn strip_blocks(html: &str, tag: &str) -> String {
+    let lower = html.to_lowercase();
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut out = String::with_capacity(html.len());
+    let mut pos = 0;
+    while pos < html.len() {
+        match lower[pos..].find(&open) {
+            Some(rel) => {
+                let start = pos + rel;
+                out.push_str(&html[pos..start]);
+                match lower[start..].find(&close) {
+                    Some(rel_end) => pos = start + rel_end + close.len(),
+                    None => pos = html.len(),
+                }
+            }
+            None => {
+                out.push_str(&html[pos..]);
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[tool_router]
+impl ZealDocs {
+    #[tool(
+        description = "List all locally installed offline documentation docsets (Zeal/Dash format). Returns slug, name, version and entry count. Call this first to discover which docsets are available."
+    )]
+    fn list_docsets(&self) -> CallToolResult {
+        let infos: Vec<_> = self.docsets.iter().filter_map(|d| d.info().ok()).collect();
+        ok(serde_json::to_string_pretty(&infos).unwrap_or_else(|_| "[]".into()))
+    }
+
+    #[tool(
+        description = "Search an installed docset by symbol/page NAME (not full-text keywords). Returns a JSON array of {name, type, path}. Ranking: exact name matches, then prefix matches, then substring matches. Use the returned `path` values with get_doc to read the documentation."
+    )]
+    fn search_docs(&self, Parameters(p): Parameters<SearchParams>) -> CallToolResult {
+        let docset = match self.resolve(&p.docset) {
+            Ok(d) => d,
+            Err(e) => return err(e),
+        };
+        match docset.search(&p.query, p.limit.unwrap_or(20)) {
+            Ok(hits) => ok(serde_json::to_string_pretty(&hits).unwrap_or_default()),
+            Err(e) => err(format!("search failed: {e:#}")),
+        }
+    }
+
+    #[tool(
+        description = "Fetch one document from an installed docset and return it as markdown. `path` must come from search_docs results. Long pages are truncated to `max_chars`."
+    )]
+    fn get_doc(&self, Parameters(p): Parameters<GetDocParams>) -> CallToolResult {
+        let docset = match self.resolve(&p.docset) {
+            Ok(d) => d,
+            Err(e) => return err(e),
+        };
+        let bytes = match docset.content(&p.path) {
+            Ok(b) => b,
+            Err(e) => return err(format!("fetch failed: {e:#}")),
+        };
+        let raw = String::from_utf8_lossy(&bytes);
+        let looks_html = p.path.contains(".htm") || raw.trim_start().starts_with('<');
+        let text = if looks_html {
+            let cleaned = strip_blocks(&strip_blocks(raw.as_ref(), "script"), "style");
+            htmd::convert(&cleaned).unwrap_or_else(|_| raw.into_owned())
+        } else {
+            raw.into_owned()
+        };
+
+        let max = p.max_chars.unwrap_or(40_000).max(200);
+        let count = text.chars().count();
+        if count > max {
+            let cut: String = text.chars().take(max).collect();
+            ok(format!("{cut}\n\n[... truncated, {count} total chars]"))
+        } else {
+            ok(text)
+        }
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for ZealDocs {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("zeal-docs-mcp", env!("CARGO_PKG_VERSION")))
+    }
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let root = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(docsets::root_from_env_or_default);
+
+    let docsets = Docset::scan_all(&root);
+    eprintln!(
+        "zeal-docs-mcp: {} docset(s) in {}",
+        docsets.len(),
+        root.display()
+    );
+    if docsets.is_empty() {
+        eprintln!(
+            "hint: install docsets via Zeal, or set ZEAL_DOCSETS_PATH / pass the directory as first argument"
+        );
+    }
+
+    let service = ZealDocs { docsets }.serve(stdio()).await?;
+    service.waiting().await?;
+    Ok(())
+}
