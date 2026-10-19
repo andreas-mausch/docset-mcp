@@ -158,34 +158,40 @@ impl ServerHandler for ZealDocs {
     }
 }
 
+/// Serve offline Zeal/Dash docsets to AI assistants over MCP.
+///
+/// By default the server speaks stdio (spawned by the MCP client). Use
+/// --http to run a long-lived Streamable HTTP server instead.
+#[derive(clap::Parser)]
+#[command(name = "zeal-docs-mcp", version, about)]
+struct Cli {
+    /// Docset root directory.
+    /// Falls back to $ZEAL_DOCSETS_PATH, then Zeal's default location
+    /// (~/.local/share/Zeal/Zeal/docsets).
+    #[arg(value_name = "DOCSET_ROOT", env = "ZEAL_DOCSETS_PATH")]
+    docset_root: Option<PathBuf>,
+
+    /// Serve Streamable HTTP on ADDR instead of stdio.
+    /// Without a value: 127.0.0.1:8000. Requires Authorization: Bearer
+    /// <ZEAL_MCP_TOKEN> on every request when ZEAL_MCP_TOKEN is set.
+    #[arg(
+        long,
+        value_name = "ADDR",
+        num_args = 0..=1,
+        default_missing_value = "127.0.0.1:8000"
+    )]
+    http: Option<String>,
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let mut docset_root: Option<PathBuf> = None;
-    let mut http_addr: Option<String> = None;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--http" => {
-                http_addr = Some(
-                    args.next()
-                        .unwrap_or_else(|| "127.0.0.1:8000".to_string()),
-                );
-            }
-            "-h" | "--help" => {
-                println!(
-                    "usage: zeal-docs-mcp [DOCSET_ROOT] [--http [ADDR]]\n\n\
-                     Serves Zeal/Dash docsets over MCP.\n\
-                     Default transport: stdio. With --http: Streamable HTTP on\n\
-                     http://ADDR/mcp (default ADDR: 127.0.0.1:8000).\n\
-                     Optional bearer auth via ZEAL_MCP_TOKEN."
-                );
-                return Ok(());
-            }
-            other => docset_root = Some(PathBuf::from(other)),
-        }
-    }
+    use clap::Parser;
+    let cli = Cli::parse();
 
-    let root = docset_root.unwrap_or_else(docsets::root_from_env_or_default);
+    let root = cli
+        .docset_root
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(docsets::root_from_env_or_default);
     let docsets = Docset::scan_all(&root);
     eprintln!(
         "zeal-docs-mcp: {} docset(s) in {}",
@@ -198,7 +204,7 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
-    match http_addr {
+    match cli.http {
         Some(addr) => serve_http(docsets, &addr).await,
         None => {
             let service = ZealDocs { docsets }.serve(stdio()).await?;
