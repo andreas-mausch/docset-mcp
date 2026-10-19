@@ -40,8 +40,11 @@ pub const CLASSIC_WIDGET_HTML: &str = r#"<!DOCTYPE html>
 <head>
   <title>Widget</title>
   <script>document.write("NOISE");</script>
+  <noscript><link rel="stylesheet" href="noscript.css"><p>Enable JavaScript to use search.</p></noscript>
 </head>
 <body>
+  <nav>Home API Reference Sidebar Junk</nav>
+  <form><input type="text" placeholder="Filter..."></form>
   <h1>Widget</h1>
   <p>A widget is a small interactive component.</p>
   <h2>Methods</h2>
@@ -50,6 +53,7 @@ pub const CLASSIC_WIDGET_HTML: &str = r#"<!DOCTYPE html>
     <li><code>Widget::get(name)</code> reads a property.</li>
     <li><code>Widget::set(name, value)</code> writes a property.</li>
   </ul>
+  <button>Copy item path</button>
 </body>
 </html>
 "#;

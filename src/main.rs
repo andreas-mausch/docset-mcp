@@ -68,31 +68,16 @@ fn err(text: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(text.into())])
 }
 
-/// Remove all `<tag ...> ... </tag>` blocks (e.g. script, style), case-insensitive.
-fn strip_blocks(html: &str, tag: &str) -> String {
-    let lower = html.to_lowercase();
-    let open = format!("<{tag}");
-    let close = format!("</{tag}>");
-    let mut out = String::with_capacity(html.len());
-    let mut pos = 0;
-    while pos < html.len() {
-        match lower[pos..].find(&open) {
-            Some(rel) => {
-                let start = pos + rel;
-                out.push_str(&html[pos..start]);
-                match lower[start..].find(&close) {
-                    Some(rel_end) => pos = start + rel_end + close.len(),
-                    None => pos = html.len(),
-                }
-            }
-            None => {
-                out.push_str(&html[pos..]);
-                break;
-            }
-        }
-    }
-    out
-}
+/// HTML elements dropped entirely (tag + content) during HTML -> markdown.
+/// Script and style content would otherwise leak through as plain text;
+/// the rest is UI chrome (forms, nav bars, copy buttons) with no
+/// documentation value. `noscript` must be in this list with the default
+/// `scripting_enabled(true)`: its raw-text children are skipped with the
+/// element, while `scripting_enabled(false)` would re-parent them into the
+/// body where they leak as prose.
+const SKIP_TAGS: &[&str] = &[
+    "script", "style", "noscript", "link", "meta", "iframe", "form", "button", "nav",
+];
 
 #[tool_router]
 impl DocsetServer {
@@ -133,8 +118,11 @@ impl DocsetServer {
         let raw = String::from_utf8_lossy(&bytes);
         let looks_html = p.path.contains(".htm") || raw.trim_start().starts_with('<');
         let text = if looks_html {
-            let cleaned = strip_blocks(&strip_blocks(raw.as_ref(), "script"), "style");
-            htmd::convert(&cleaned).unwrap_or_else(|_| raw.into_owned())
+            htmd::HtmlToMarkdown::builder()
+                .skip_tags(SKIP_TAGS.to_vec())
+                .build()
+                .convert(&raw)
+                .unwrap_or_else(|_| raw.into_owned())
         } else {
             raw.into_owned()
         };

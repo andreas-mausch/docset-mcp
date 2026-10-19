@@ -179,6 +179,10 @@ async fn classic_roundtrip_search_then_get_doc() {
             "page content missing: {text}"
         );
         assert!(!text.contains("NOISE"), "script content leaked into markdown");
+        assert!(!text.contains("Enable JavaScript"), "noscript content leaked");
+        assert!(!text.contains("Sidebar Junk"), "nav content leaked");
+        assert!(!text.contains("Copy item path"), "button content leaked");
+        assert!(!text.contains("stylesheet"), "link tag leaked");
     })
     .await;
 }
