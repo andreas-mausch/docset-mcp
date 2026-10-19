@@ -24,8 +24,9 @@ next heading (h2/h3) or next anchor.
   longer produce false positives; unquoted and upper-case attributes
   work; wrapper nesting (rustdoc's `summary > section#method.*` with
   the body in the sibling docblock, Dash's injected empty `<a>`
-  markers) is handled by widening upward while the anchor is its
-  parent's only content child.
+  markers) is handled by widening upward past `<summary>` wrappers.
+- Unit tests moved out of `main.rs` into `src/tests.rs` (declared via
+  `#[cfg(test)] mod tests;`); `main.rs` now holds implementation only.
 
 ## Open: layout families
 
@@ -35,7 +36,5 @@ only relevant for docset generation. There are no standards below
 searchIndex(name, type, path) — fragment schemes are
 generator-specific (rustdoc `method.NAME`, javadoc `NAME()`, doxygen
 hashes, Apple/Dash `//dash_ref/N/Type/name/i`).
-
-## test-code in main.rs?? remove there if possible
 
 ## does tarix provide it's own format for sections? use it, if possible
