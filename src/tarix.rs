@@ -2,6 +2,9 @@
 //!
 //! Layout facts (derived from Zeal's own `tarixarchive.cpp`, GPL-3.0):
 //! * `tarixIndex.db` table `tarindex(path, hash)` where `hash = "<gen> <offset> <blockCount>"`.
+//! * Despite the `.tgz` name the file is *also* a complete gzip tar of
+//!   the docset (comment `TARIX COMPRESSED v2`), keeping plain-tar tools
+//!   functional; the offset index exists purely for random access.
 //! * At byte `offset` inside `tarix.tgz` sits a **raw deflate** stream (no gzip/zlib
 //!   wrapper, equivalent to `inflateInit2(-MAX_WBITS)`).
 //! * Inflating it yields one tar segment of `blockCount * 512` bytes containing a

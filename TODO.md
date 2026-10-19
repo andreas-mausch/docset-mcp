@@ -29,6 +29,13 @@ next heading (h2/h3) or next anchor.
   only); the extraction unit tests now live in `tests/extraction.rs`
   against the public `markdown_from_html()` entry point instead of
   reaching into binary internals.
+- Investigated whether tarix provides its own section format: it does
+  not. `tarixIndex.db`/`tarindex(path, hash)` maps whole files to byte
+  offsets of per-file raw-deflate records in `tarix.tgz` (file level
+  only, no anchors); `meta.json` is Zeal feed metadata only. Section
+  targeting can therefore only come from the `searchIndex` path
+  fragment + HTML anchors — what we consume today. Keeping the current
+  approach.
 
 ## Open: layout families
 
@@ -39,4 +46,3 @@ searchIndex(name, type, path) — fragment schemes are
 generator-specific (rustdoc `method.NAME`, javadoc `NAME()`, doxygen
 hashes, Apple/Dash `//dash_ref/N/Type/name/i`).
 
-## does tarix provide it's own format for sections? use it, if possible
