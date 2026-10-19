@@ -25,8 +25,10 @@ next heading (h2/h3) or next anchor.
   work; wrapper nesting (rustdoc's `summary > section#method.*` with
   the body in the sibling docblock, Dash's injected empty `<a>`
   markers) is handled by widening upward past `<summary>` wrappers.
-- Unit tests moved out of `main.rs` into `src/tests.rs` (declared via
-  `#[cfg(test)] mod tests;`); `main.rs` now holds implementation only.
+- Crate split into `src/lib.rs` (all logic) + thin `src/main.rs` (CLI
+  only); the extraction unit tests now live in `tests/extraction.rs`
+  against the public `markdown_from_html()` entry point instead of
+  reaching into binary internals.
 
 ## Open: layout families
 
