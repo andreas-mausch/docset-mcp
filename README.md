@@ -253,6 +253,7 @@ returned (still useful, just not scoped).
 | Git Cheatsheet | 1.0.14 | — | harmless full-page fallback |
 | SQLite.org | 3.53.3 | custom HTML | full page; its div-based nav chrome leaks a few lines into every page (accepted, no heuristic added) |
 | FFmpeg | 4.0 | doxygen | one entry per anchor: a member `<a id>` (sibling before `<h2 class="memtitle">`) scopes to its `div.memitem`; an `<a class="anchor">` inside a heading scopes to that heading plus its body (some members are simply large — e.g. `av_log`'s "referenced by" list) |
+| Spring Boot | 2.2.1 | javadoc 8 (tarix) | detail-block scope: the empty `<a name="Foo--">` markers sit inside the wrapper `<li>`, so a slice is the whole "Constructor/Method Detail" block — all overloads together, the requested entry always included; only very large classes risk `max_chars` truncating mid-block |
 
 Known limitations:
 
