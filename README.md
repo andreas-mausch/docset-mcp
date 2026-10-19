@@ -101,6 +101,39 @@ Without `ZEAL_MCP_TOKEN` the server needs no `oauth`/`headers` fields —
 `type` and `url` are enough. Verify with `opencode mcp list` (expect
 `✓ zeal-docs  connected`).
 
+### Poke it with curl
+
+Quick smoke test without any MCP client. Streamable HTTP responses arrive as
+SSE-framed JSON-RPC, so `Accept` must list both media types:
+
+```sh
+ZEAL_MCP_TOKEN=secret zeal-docs-mcp --http &
+
+curl -s -X POST http://127.0.0.1:8000/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'Authorization: Bearer secret' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-03-26","capabilities":{},
+        "clientInfo":{"name":"curl","version":"0"}}}'
+```
+
+Response (SSE envelope):
+
+```text
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26",
+  "capabilities":{"tools":{}},"serverInfo":{"name":"zeal-docs-mcp","version":"0.1.0"}}}
+```
+
+Dropping the `Authorization` header must yield `401`:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8000/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' -d '{}'
+# -> 401
+```
+
 > **Caveat:** the HTTP mode is built for loopback use. Host-header validation
 > only accepts `localhost`/`127.0.0.1`/`::1` (rmcp defaults), so binding to
 > `0.0.0.0` works only for requests that address it as localhost. Real
