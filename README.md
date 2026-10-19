@@ -146,7 +146,7 @@ The assistant discovers three tools:
 
 | Tool | What it does |
 |---|---|
-| `list_docsets` | Shows which docsets are installed (slug, name, entry count) |
+| `list_docsets` | Shows which docsets are installed (slug, name, version, entry count) |
 | `search_docs` | Finds symbols/pages by name in one docset, returns `{name, type, path}` |
 | `get_doc` | Returns one page as clean markdown (scripts and styles stripped) |
 
@@ -170,6 +170,11 @@ Both docset storage formats are supported:
 * **classic** — plain HTML under `Contents/Resources/Documents/`
 * **tarix** — newer Zeal downloads pack pages into `tarix.tgz`
   (one raw-deflate record per file), indexed by `tarixIndex.db`
+
+The reported `version` comes from the docset's `Info.plist` when it declares
+one, otherwise from Zeal's `meta.json` written beside the bundle — which
+carries the upstream `version` (older feeds a `revision`). Docsets that
+record neither report an empty version.
 
 ### Section targeting and anchors
 
@@ -248,5 +253,3 @@ Known limitations:
 
 * doxygen's empty `<a id="hash">` anchors and member sections that span to
   the page end are not yet scoped to a single member
-* docset versions are not reported — Zeal keeps them in its own database,
-  not in the docset's `Info.plist`

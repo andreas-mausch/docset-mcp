@@ -317,7 +317,7 @@ fn collect_docset(path: &Path, out: &mut Vec<Docset>) {
         return;
     }
 
-    let (name, id, version) = read_plist_meta(&contents.join("Info.plist"), &slug);
+    let (name, id, version) = read_docset_meta(path, &slug);
     out.push(Docset {
         slug,
         name,
@@ -329,28 +329,62 @@ fn collect_docset(path: &Path, out: &mut Vec<Docset>) {
     });
 }
 
-fn read_plist_meta(plist: &Path, fallback: &str) -> (String, String, String) {
-    let dict = plist::Value::from_file(plist)
+/// Resolve the display name, bundle id and version from two places: the
+/// classic Dash `Contents/Info.plist` and the Zeal `meta.json` written
+/// beside the bundle. The plist supplies the Dash keys; Zeal records the
+/// upstream `version` (older feeds a `revision`) only in `meta.json`.
+fn read_docset_meta(docset_dir: &Path, fallback: &str) -> (String, String, String) {
+    let dict = plist::Value::from_file(docset_dir.join("Contents/Info.plist"))
         .ok()
         .and_then(|v| v.into_dictionary());
     let get = |keys: &[&str]| -> String {
         dict.as_ref()
             .and_then(|d| {
                 keys.iter().find_map(|k| {
-                    d.get(k)
-                        .and_then(|v| {
-                            v.as_string().map(|s| s.to_string())
-                        })
+                    d.get(k).and_then(|v| v.as_string().map(String::from))
                 })
             })
             .unwrap_or_default()
     };
+
+    let meta = std::fs::read_to_string(docset_dir.join("meta.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    let mget = |key: &str| -> String {
+        meta.as_ref()
+            .and_then(|m| m.get(key))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+
     let name = {
         let n = get(&["name", "CFBundleDisplayName", "CFBundleName"]);
-        if n.is_empty() { fallback.to_string() } else { n }
+        if n.is_empty() {
+            // Prefer Zeal's human title, then its slug-style name.
+            let t = [mget("title"), mget("name")]
+                .into_iter()
+                .find(|s| !s.is_empty());
+            t.unwrap_or_else(|| fallback.to_string())
+        } else {
+            n
+        }
     };
-    let id = get(&["CFBundleIdentifier"]);
-    let version = get(&["version", "CFBundleShortVersionString"]);
+    let id = {
+        let i = get(&["CFBundleIdentifier"]);
+        if i.is_empty() { mget("name") } else { i }
+    };
+    // Version: the plist key when present, else Zeal's upstream version,
+    // else its revision counter.
+    let version = [
+        get(&["version", "CFBundleShortVersionString"]),
+        mget("version"),
+        mget("revision"),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .unwrap_or_default();
+
     (name, id, version)
 }
 
