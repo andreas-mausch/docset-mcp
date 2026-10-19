@@ -159,13 +159,15 @@ fn anchor_candidates(name: &str) -> Vec<String> {
     v
 }
 
-/// Whether this element node carries `id` equal to `target`.
-fn has_id(node: &Handle, target: &str) -> bool {
+/// Whether this element node carries `id` or `name` equal to `target`.
+/// HTML anchors use both: `id` (rustdoc, doxygen) and `name` (Qt/qdoc
+/// `<a name="setGeometry">`, Dash markers
+/// `<a class="dashAnchor" name="//apple_ref/Builtin/mapfile">`).
+fn has_anchor(node: &Handle, target: &str) -> bool {
     match &node.data {
-        NodeData::Element { attrs, .. } => attrs
-            .borrow()
-            .iter()
-            .any(|a| &*a.name.local == "id" && &*a.value == target),
+        NodeData::Element { attrs, .. } => attrs.borrow().iter().any(|a| {
+            ( &*a.name.local == "id" || &*a.name.local == "name") && &*a.value == target
+        }),
         _ => false,
     }
 }
@@ -178,12 +180,36 @@ fn tag_of(node: &Handle) -> Option<&str> {
     }
 }
 
-/// Pre-order search for the element whose `id` equals `target`; returns its
-/// parent and index within the parent's children. Comments, text and
-/// raw-text (script/style) can never match — only real elements have ids.
+/// Whether a node subtree renders to nothing: no element descendants and
+/// only whitespace text (comments/raw-text are dropped by htmd anyway).
+fn renders_empty(node: &Handle) -> bool {
+    node.children.borrow().iter().all(|c| match &c.data {
+        NodeData::Text { contents } => contents.borrow().trim().is_empty(),
+        NodeData::Element { .. } => renders_empty(c),
+        _ => true,
+    })
+}
+
+/// An empty `<a name=…>`/`<a id=…>` position marker (Dash/Qt inject
+/// these): an anchor element with no rendered content of its own.
+fn is_empty_anchor(node: &Handle) -> bool {
+    tag_of(node) == Some("a") && renders_empty(node)
+}
+
+/// True for elements that act as a section container when an empty anchor
+/// marker sits inside them: `<dt>`/`<li>` list items (texinfo/Dash place
+/// the `<a name>` marker in the term while the body is a following `<dd>`).
+fn is_marker_host(tag: &str) -> bool {
+    matches!(tag, "dt" | "li")
+}
+
+/// Pre-order search for the element whose `id` or `name` equals `target`;
+/// returns its parent and index within the parent's children. Comments,
+/// text and raw-text (script/style) can never match — only real elements
+/// carry anchor attributes.
 fn find_by_id(node: &Handle, target: &str) -> Option<(Handle, usize)> {
     for (i, child) in node.children.borrow().iter().enumerate() {
-        if has_id(child, target) {
+        if has_anchor(child, target) {
             return Some((node.clone(), i));
         }
         if let Some(found) = find_by_id(child, target) {
@@ -206,10 +232,13 @@ fn parent_of(node: &Handle) -> Option<Handle> {
 /// matching element sits inside a `<summary>` — a header wrapper per spec
 /// (rustdoc nests the `id`-bearing section there while the body lives next
 /// to it inside the parent `<details>`) — the selection starts at that
-/// `<details>` instead. The section then runs from the selected element
-/// through its following siblings up to the next `<section>` or the next
-/// element of its own tag type, wrapped in a document node when more than
-/// one element is taken. Returns `None` when no candidate anchor exists.
+/// `<details>` instead. An empty `<a name/id>` position marker (Dash/Qt)
+/// instead widens to its host `<dt>`/`<li>` so the section covers the term
+/// plus the body that follows it. The section then runs from the selected
+/// element through its following
+/// siblings up to the next `<section>` or the next element of its own tag
+/// type, wrapped in a document node when more than one element is taken.
+/// Returns `None` when no candidate anchor exists.
 fn extract_section(tree: &Handle, name: &str) -> Option<Handle> {
     let (mut parent, mut idx) = anchor_candidates(name)
         .iter()
@@ -226,6 +255,26 @@ fn extract_section(tree: &Handle, name: &str) -> Option<Handle> {
         };
         parent = p;
         idx = pi;
+    }
+    // Empty `<a>` marker: the anchor itself has no content. When it sits
+    // directly inside a list item (`<dt>`/`<li>`), promote the selection to
+    // that host so the section covers the term plus the body following it
+    // (texinfo/Dash place the marker in a `<dt>` term whose definition is a
+    // later `<dd>` sibling).
+    let empty_marker = is_empty_anchor(&parent.children.borrow()[idx]);
+    if empty_marker
+        && is_marker_host(tag_of(&parent).unwrap_or(""))
+        && let Some(p) = parent_of(&parent)
+    {
+        let pi = p
+            .children
+            .borrow()
+            .iter()
+            .position(|k| std::rc::Rc::ptr_eq(k, &parent));
+        if let Some(pi) = pi {
+            parent = p;
+            idx = pi;
+        }
     }
     let sel = parent.children.borrow()[idx].clone();
     let sel_tag = tag_of(&sel).unwrap_or("").to_owned();

@@ -120,6 +120,43 @@ fn extract_section_skips_injected_dash_anchors() {
 }
 
 #[test]
+fn extract_section_matches_name_attribute_anchors() {
+    // Qt/qdoc writes anchors as `<a name="setGeometry">`, not id; the
+    // marker shares the parent with the following content, so the section
+    // runs from the marker to the next marker.
+    let qt = r#"<body>
+<h1>QWidget</h1>
+<a name="geometry-prop"></a><h2>geometry : QRect</h2><p>PREV_PROP is the widget rectangle.</p>
+<a name="setGeometry"></a><h2>void setGeometry(int x, int y, int w, int h)</h2><p>SETGEOMETRY sets geometry.</p>
+<a name="size"></a><h2>size : QSize</h2><p>NEXT_PROP is the widget size.</p>
+</body>"#;
+    let s = extract_markdown(qt, "setGeometry");
+    assert!(s.contains("SETGEOMETRY"), "{s}");
+    assert!(!s.contains("PREV_PROP"), "previous leaked: {s}");
+    assert!(!s.contains("NEXT_PROP"), "next leaked: {s}");
+}
+
+#[test]
+fn extract_section_empty_marker_promotes_to_host() {
+    // Dash/texinfo inject an empty `<a class="dashAnchor" name>` marker at
+    // the start of a `<dt>` term; the body is the following `<dd>`. The
+    // empty anchor carries no content, so the section must start at the
+    // `<dt>` host and run through the `<dd>` up to the next term.
+    let html = r#"<body><dl>
+<dt><a class="dashAnchor" name="//apple_ref/Builtin/alias"></a><a id="index-alias"></a><span><code>alias</code></span></dt>
+<dd><p>ALIAS body text.</p></dd>
+<dt><a class="dashAnchor" name="//apple_ref/Builtin/mapfile"></a><a id="index-mapfile"></a><span><code>mapfile</code></span></dt>
+<dd><p>MAPFILE reads lines from standard input.</p></dd>
+<dt><a class="dashAnchor" name="//apple_ref/Builtin/read"></a><a id="index-read"></a><span><code>read</code></span></dt>
+<dd><p>READ body text.</p></dd>
+</dl></body>"#;
+    let s = extract_markdown(html, "//apple_ref/Builtin/mapfile");
+    assert!(s.contains("MAPFILE"), "target missing: {s}");
+    assert!(!s.contains("ALIAS"), "previous builtin leaked: {s}");
+    assert!(!s.contains("READ"), "next builtin leaked: {s}");
+}
+
+#[test]
 fn extract_section_exact_ids_with_punctuation() {
     // Javadoc-style anchors like foo() are matched verbatim.
     let html = r#"<body>

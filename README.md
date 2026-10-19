@@ -171,6 +171,39 @@ Both docset storage formats are supported:
 * **tarix** — newer Zeal downloads pack pages into `tarix.tgz`
   (one raw-deflate record per file), indexed by `tarixIndex.db`
 
+### Section targeting and anchors
+
+When a `search_docs` path carries a `#`-fragment (or you pass `get_doc`'s
+`section` parameter), the page is parsed into a real DOM and sliced down to
+the matching anchor instead of returning the whole file. Anchor lookup is
+generator-agnostic — there is no standard below `searchIndex(name, type,
+path)`, so several schemes are handled:
+
+| Anchor form | Example | Written by |
+|---|---|---|
+| `id="…"` | `id="method.set_len"` | rustdoc, Sphinx/PHP, doxygen hashes |
+| `name="…"` | `<a name="setGeometry">` | Qt/qdoc |
+| empty `<a name>` marker | `<a class="dashAnchor" name="//apple_ref/Builtin/mapfile">` | Dash/Zeal/Apple ref injection |
+
+Fragments are resolved before the lookup:
+
+* plain anchors (`#method.set_len`) are matched verbatim;
+* Dash opaque fragments (`#//dash_ref_156798/Method/set_len/0`) have the
+  symbol extracted as the anchor name;
+* Apple fragments (`#//apple_ref/Builtin/mapfile`) are additionally fed
+  through verbatim, so they hit the injected `name` marker directly;
+* a bare name (e.g. `new`) is family-guessed across the usual prefixes
+  (`method.`, `fn.`, `type.`, `trait.`, `structfield.`, …) before falling
+  back to the unprefixed form.
+
+Selection boundaries adapt to the layout so a slice is exactly one entry:
+a match inside a `<summary>` is promoted to its `<details>` (rustdoc's
+header/body split), and an empty `<a>` marker sitting inside a `<dt>`/`<li>`
+is promoted to that list item, so the term plus its following `<dd>` body
+form the section (texinfo/Dash definition lists). A section then runs to
+the next `<section>` or the next element of its own tag. When nothing
+resolves, `get_doc` gracefully falls back to the whole page.
+
 ## Project layout
 
 ```
@@ -193,11 +226,27 @@ against your real docsets.
 v0.1.0 — end-to-end tested against the Rust docset (72k entries, tarix-packed),
 on both transports (stdio and HTTP incl. bearer auth).
 
+### Docsets tested against real installs
+
+Verified on Zeal docsets installed locally (October 2026). "Exact" means a
+section request returns just that symbol; "page-per-symbol" means the index
+already maps each name to its own file, so whole-page returns are correct;
+"harmless fallback" means the anchor can't be resolved and the full page is
+returned (still useful, just not scoped).
+
+| Docset | Generator | Section behaviour |
+|---|---|---|
+| Rust | rustdoc (tarix) | exact (`#//dash_ref…/Method/name/i` → `id="method.name"`, `<summary>`→`<details>` promotion) |
+| Bash | texinfo + Dash markers (tarix) | exact via `name` anchors (`#//apple_ref/Builtin/name`, empty `<a>`→`<dt>` host promotion) |
+| Kotlin | Dokka | page-per-symbol exact |
+| PostgreSQL | Sphinx | page-per-symbol exact |
+| fish, Git Cheatsheet | — | harmless full-page fallback |
+| SQLite.org | custom HTML | full page; its div-based nav chrome leaks a few lines into every page (accepted, no heuristic added) |
+| FFmpeg | doxygen | full page / wide section — doxygen nests the member anchor in a heading inside `div.memitem`; heading-widening is a tracked follow-up |
+
 Known limitations:
 
-* `#`-fragments in paths (Dash's internal anchor scheme) are used to scope
-  `get_doc` to the matching section when the page exposes a resolvable HTML
-  anchor (rustdoc-style `id="method.set_len"` etc.); otherwise `get_doc`
-  returns the whole page
+* doxygen's empty `<a id="hash">` anchors and member sections that span to
+  the page end are not yet scoped to a single member
 * docset versions are not reported — Zeal keeps them in its own database,
   not in the docset's `Info.plist`
