@@ -46,6 +46,28 @@ Then point your MCP client at the binary:
 Try asking your assistant: *"What does `std::vec::Vec::set_len` do, according
 to my local Rust docs?"*
 
+## Transports
+
+| Transport | When | Endpoint |
+|---|---|---|
+| **stdio** (default) | local MCP clients (OpenCode, Claude Desktop, …) | stdin/stdout of the spawned process |
+| **Streamable HTTP** | long-running server, shared instance, remote clients | `http://ADDR/mcp` via `--http [ADDR]`, default `127.0.0.1:8000` |
+
+```sh
+zeal-docs-mcp --http                    # http://127.0.0.1:8000/mcp
+zeal-docs-mcp --http 0.0.0.0:9000       # any interface (see caveat below)
+ZEAL_MCP_TOKEN=secret zeal-docs-mcp --http
+```
+
+With `ZEAL_MCP_TOKEN` set, every request must carry
+`Authorization: Bearer <token>`; without it the server answers `401`.
+
+> **Caveat:** the HTTP mode is built for loopback use. Host-header validation
+> only accepts `localhost`/`127.0.0.1`/`::1` (rmcp defaults), so binding to
+> `0.0.0.0` works only for requests that address it as localhost. Real
+> network exposure should additionally run behind a TLS-terminating proxy.
+
+
 ## How it works
 
 The assistant discovers three tools:
@@ -93,7 +115,8 @@ gracefully.
 
 ## Status
 
-v0.1.0 — end-to-end tested against the Rust docset (72k entries, tarix-packed).
+v0.1.0 — end-to-end tested against the Rust docset (72k entries, tarix-packed),
+on both transports (stdio and HTTP incl. bearer auth).
 
 Known limitations:
 
