@@ -33,13 +33,17 @@ struct SearchParams {
     pub limit: Option<usize>,
 }
 
+/// Upper bound for get_doc's max_chars: results larger than this overflow
+/// typical model contexts, which makes agents re-request blindly (loop).
+const MAX_DOC_CHARS: usize = 100_000;
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct GetDocParams {
     /// Docset the path belongs to, e.g. "rust".
     pub docset: String,
     /// Document path as returned by search_docs (URL fragment is stripped automatically).
     pub path: String,
-    /// Maximum characters of markdown to return (default 40000).
+    /// Maximum characters of markdown to return (default 40000, hard max 100000).
     #[serde(default)]
     pub max_chars: Option<usize>,
 }
@@ -127,11 +131,13 @@ impl DocsetServer {
             raw.into_owned()
         };
 
-        let max = p.max_chars.unwrap_or(40_000).max(200);
+        let max = p.max_chars.unwrap_or(40_000).clamp(200, MAX_DOC_CHARS);
         let count = text.chars().count();
         if count > max {
             let cut: String = text.chars().take(max).collect();
-            ok(format!("{cut}\n\n[... truncated, {count} total chars]"))
+            ok(format!(
+                "{cut}\n\n[... truncated to {max} of {count} total chars; this cap is fixed, re-requesting with a larger max_chars will not return more]"
+            ))
         } else {
             ok(text)
         }

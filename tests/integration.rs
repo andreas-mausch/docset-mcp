@@ -242,11 +242,41 @@ async fn get_doc_honors_max_chars() {
         assert!(!is_error(&res), "get_doc errored: {}", result_text(&res));
         let text = result_text(&res);
         assert!(
-            text.chars().count() <= 200 + 64, // truncation marker headroom
+            text.chars().count() <= 200 + 200, // truncation marker headroom
             "max_chars not honored: {} chars",
             text.chars().count()
         );
         assert!(text.contains("truncated"), "missing truncation marker");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_doc_clamps_oversized_max_chars() {
+    // A model requesting megabytes must not get a context-blowing result
+    // (that caused an agent retry loop in practice).
+    with_session_at(fixture::root().to_path_buf(), |peer| async move {
+        let big = "<p>lorem ipsum dolor sit amet</p>".repeat(20_000);
+        std::fs::write(fixture::classic_documents_dir().join("big.html"), &big)
+            .expect("write big page");
+
+        let res = call(
+            &peer,
+            "get_doc",
+            json!({"docset": "example", "path": "big.html", "max_chars": 3_000_000}),
+        )
+        .await;
+        assert!(!is_error(&res), "get_doc errored: {}", result_text(&res));
+        let text = result_text(&res);
+        assert!(
+            text.chars().count() <= 100_000 + 200,
+            "clamp not enforced: {} chars",
+            text.chars().count()
+        );
+        assert!(
+            text.contains("truncated to 100000"),
+            "missing clamp notice: {text}"
+        );
     })
     .await;
 }

@@ -122,6 +122,12 @@ pub fn root() -> &'static Path {
     .path()
 }
 
+/// Documents directory of the classic fixture docset (for tests that add
+/// extra pages on the fly).
+pub fn classic_documents_dir() -> PathBuf {
+    root().join("example.docset/Contents/Resources/Documents")
+}
+
 struct TempRoot(tempfile::TempDir);
 
 // ---------------------------------------------------------------------------
